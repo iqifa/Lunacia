@@ -218,6 +218,11 @@ class Fixture(unittest.TestCase):
                 answer,fee=api.ask("test",500)
                 self.assertEqual(answer["text"],"你好")
                 self.assertAlmostEqual(fee,.00026)
+            trunc={"content":[{"type":"text","text":'{"text":"完整结果"}'}],"stop_reason":"max_tokens"} if protocol=="anthropic" else {
+                "choices":[{"message":{"content":'{"text":"完整结果"}'},"finish_reason":"length"}]}
+            with patch.object(gateway,"fetch",return_value=trunc):
+                answer,_=api.ask("test",360)
+                self.assertEqual(answer["text"],"完整结果")
     def test_stable_drive_personality(self):
         for i in range(30):
             for j in range(3):

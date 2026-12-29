@@ -59,33 +59,46 @@ class Gateway:
 
     def ask(self,prompt,cap):
         if not self.ready: raise Fault("请先在服务端设置模型、密钥和单价。",503)
+        limit=max(cap,4096)
         body={"model":self.model,"messages":[{"role":"user","content":prompt}],"stream":False}
         claude=self.protocol=="anthropic"
         if claude:
             hdr={"x-api-key":self.key,"anthropic-version":"2023-06-01"}
-            body["max_tokens"]=cap
+            body["max_tokens"]=limit
         else:
             hdr={"Authorization":"Bearer "+self.key}
             host=urlsplit(self.endpoint).hostname
-            body["max_completion_tokens" if host=="api.openai.com" else "max_tokens"]=cap
+            body["max_completion_tokens" if host=="api.openai.com" else "max_tokens"]=limit
             if host=="api.deepseek.com" and self.model in ("deepseek-flash","deepseek-v4-flash"):
                 body["thinking"]={"type":"disabled"}
+            elif host=="api.moonshot.cn" and self.model=="kimi-k2.6":
+                body["thinking"]={"type":"disabled"}
+            elif host=="api.moonshot.cn" and self.model.startswith("kimi-k3"):
+                body["reasoning_effort"]="low"
         response=fetch(self.endpoint,hdr,body)
         try:
             if claude:
-                if response.get("stop_reason")=="max_tokens": raise Fault("输出已截断，请更换适合短回复的模型。",502)
+                truncated=response.get("stop_reason")=="max_tokens"
                 txt="".join(x.get("text","") for x in response["content"] if x.get("type")=="text")
             else:
-                if response["choices"][0].get("finish_reason")=="length": raise Fault("输出已截断，请更换适合短回复的模型。",502)
+                truncated=response["choices"][0].get("finish_reason")=="length"
                 txt=response["choices"][0]["message"]["content"]
-            if not isinstance(txt,str) or not txt.strip(): raise ValueError()
+            if not isinstance(txt,str) or not txt.strip():
+                if truncated: raise Fault("模型思考过长导致输出被截断，请关闭深度思考或换用非推理模型。",502)
+                raise ValueError()
             usage=response.get("usage") or {}
             used_in=usage.get("input_tokens" if claude else "prompt_tokens")
             used_out=usage.get("output_tokens" if claude else "completion_tokens")
             cost=self.quote(prompt,cap)
             if all(type(x)==int and 0<=x<10**8 for x in (used_in,used_out)) and used_in+used_out>0:
                 cost=(used_in*self.input+used_out*self.output)/1e6
-            return parse_result(txt),cost
+            try:
+                return parse_result(txt),cost
+            except Fault:
+                if truncated: raise Fault("模型输出被截断，请重试或换用非深度推理模型。",502) from None
+                raise
+        except Fault:
+            raise
         except (IndexError,KeyError,TypeError,AttributeError,ValueError):
             raise Fault("没有收到有效文字。请确认模型支持文字输出或关闭超长推理。",502) from None
 
