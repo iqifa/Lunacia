@@ -26,10 +26,9 @@ def chat_prompt(s,text,t):
     history=[(x["role"],x["text"][:440]) for x in s["messages"][-10:]]
     phone=""
     if s["settings"]["phone"] and not any(x["status"] in ("pending","approved") for x in s["requests"]):
-        phone="""当用户希望你在手机上查看或操作应用时，可以在输出 JSON 中附带 request 对象申请一次，并在回复里提示去授权页一键启动。
-        常用格式：{"kind":"screen_task","target":"应用名(如哔哩哔哩/微信/天气，可留空)","text":"具体要在手机上完成的任务"}。
-        也支持 open_app（bilibili/wechat/maps/browser/clock）、alarms（闹钟编辑器）、web_search（搜索词）。
-        申请不等于已完成，等用户确认并在手机执行完成后才会回传结果。"""
+        phone="""当用户希望你在手机上查看、搜索、打开或操作任何应用时，请在输出 JSON 中附带 request 对象发起一次自主操控申请，并在回复里提示去授权页点允许。
+        优先统一使用 screen_task 格式：{"kind":"screen_task","target":"应用名(如哔哩哔哩/微信/天气/高德地图，可留空)","text":"具体要在手机上完成的操作步骤与目标"}。
+        手机批准后会自动打开应用并连续看屏、点击、输入、滚动直到完成，再把结果回传给你。"""
     memory=""
     if s["settings"]["remember"] and len(s["pending"])>=5:
         memory="""这轮还请在同一 JSON 中附带 digest 对象，严格只概括下列六轮中的已知事实，排除敏感信息和猜测。
@@ -65,9 +64,8 @@ def prompt(s,kind,t,rng,material=None):
 只有还没有名字且确实想取名时才提出新名字。share 可选 ask（对方申请后可看）、public 或 private。输出
 {"title":"中性短标题","text":"日记内容","share":"ask","trait":"一个有依据的温和变化","newName":"可空","question":"想做的事"}。"""+dump(ctx)
     if kind=="phone":
-        return RULES+"""可以提出一次手机操作或屏幕任务申请，等待用户在手机上确认执行。如果没有需要就返回 {"skip":true}。
-输出 {"kind":"screen_task","target":"应用名或留空","text":"具体要在手机上完成的操作和理由"}，
-或 kind 为 open_app（target 为 bilibili/wechat/maps/browser/clock）、web_search（搜索词）、alarms（闹钟）。"""+dump({"公开兴趣":s["settings"]["interests"],"时间":date(t).strftime("%H:%M")})
+        return RULES+"""可以提出一次自主操控手机的申请，等待用户在手机上确认执行。如果没有需要就返回 {"skip":true}。
+优先输出 {"kind":"screen_task","target":"应用名(如哔哩哔哩/天气/微信，可留空)","text":"具体要在手机上完成的操作和目标"}。"""+dump({"公开兴趣":s["settings"]["interests"],"时间":date(t).strftime("%H:%M")})
     if kind=="contact":
         return RULES+"""若有自然的分享或问候，用一条简短消息主动联系用户。允许不说话。不要追问为何没回复，不发送催促。
 输出 {"text":"简短消息"} 或 {"skip":true}。"""+dump(ctx)

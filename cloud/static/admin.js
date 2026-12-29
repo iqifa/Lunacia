@@ -455,7 +455,7 @@
     const auth=card(form,'行动权限');
     toggle(auth,'remember','整理对话记忆','允许从对话中提取长期记忆。');
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
-    toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣生成检索词并发送至 Tavily。':'尚未配置 Tavily 服务，配置后才能搜索。').disabled=!state.searchReady && !state.settings.web;
+    toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
     toggle(auth,'phone','申请手机操作','仅允许申请打开应用、进入闹钟界面或搜索。每次操作必须在手机上单独批准。');
     finish();
@@ -511,9 +511,10 @@
     add(meta,'small','',at(r.at,true));
     if (type==='memories') add(meta,'small','','重要度 '+r.importance);
     if (type==='requests') {
-      if (r.kind) add(body,'p','','类型 · '+({open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
+      if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
       if (r.target) add(body,'p','','目标 · '+r.target);
       if (r.reason && r.text!==r.reason) add(body,'p','','理由 · '+r.reason);
+      if (r.result) add(body,'p','detail','执行结果：\n'+r.result);
       add(body,'p','notice','审批仅可在手机上完成。删除可使未执行的申请失效。');
     }
     if (r.text) add(body,'p','detail',r.text);

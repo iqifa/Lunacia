@@ -223,6 +223,26 @@ class Fixture(unittest.TestCase):
             with patch.object(gateway,"fetch",return_value=trunc):
                 answer,_=api.ask("test",360)
                 self.assertEqual(answer["text"],"完整结果")
+            self.assertTrue(api.search_ready)
+            self.assertEqual(api.search_cost,0.0)
+            ddg_html='<a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa">测试标题</a><a class="result__snippet">测试摘要</a>'
+            with patch.object(gateway,"_get_text",return_value=ddg_html):
+                found=api.search("天文")
+                self.assertEqual(found[0]["url"],"https://example.org/a")
+                self.assertEqual(found[0]["title"],"测试标题")
+        gem=gateway.Gateway(dict(MODEL_ENDPOINT="https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+            MODEL_KEY="gem-key",MODEL_ID="gemini-2.5-flash",MODEL_PROTOCOL="openai",
+            INPUT_CNY_PER_MILLION=1,OUTPUT_CNY_PER_MILLION=2))
+        self.assertTrue(gem.gemini_search)
+        gem_resp={"candidates":[{"content":{"parts":[{"text":"最新新闻摘要"}]},
+            "groundingMetadata":{"groundingChunks":[{"web":{"uri":"https://news.example.com/1","title":"Google新闻"}}],
+            "groundingSupports":[{"segment":{"text":"关键事实"},"groundingChunkIndices":[0]}]}}]}
+        with patch.object(gateway,"fetch",return_value=gem_resp) as mfetch:
+            res=gem.search("今日科技")
+            self.assertEqual(res[0]["title"],"Google新闻")
+            self.assertEqual(res[0]["url"],"https://news.example.com/1")
+            self.assertEqual(res[0]["excerpt"],"关键事实")
+            self.assertIn("generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",mfetch.call_args[0][0])
     def test_stable_drive_personality(self):
         for i in range(30):
             for j in range(3):

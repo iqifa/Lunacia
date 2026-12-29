@@ -17,6 +17,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.util.Log;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.WindowManager;
@@ -309,6 +310,7 @@ public final class ScreenTaskService extends AccessibilityService {
             planner.cancel();
             reset();
             message = result;
+            Log.i("QingyanScreen","finish success=" + success + " msg=" + result);
             Toast.makeText(ScreenTaskService.this,
                     success ? "轻言任务已完成" : "屏幕任务已结束，请回到轻言查看",
                     Toast.LENGTH_LONG).show();
@@ -372,11 +374,13 @@ public final class ScreenTaskService extends AccessibilityService {
             if (!alive()) return;
             if (!guard.beginRound(now())) { finish("已达到本轮次数上限（24 轮），已停止。",false); return; }
             captureRetries = 0;
+            Log.i("QingyanScreen","round " + guard.round() + " capture start");
             message = actions ? "第 " + guard.round() + " 轮，正在查看并分析屏幕…" : "正在查看屏幕…";
-            if (indicator != null) indicator.setText("轻言 " + (actions ? guard.round() + "/24" : "看图") + "  ·  停止");
+            if (indicator != null) indicator.setText("轻言 " + (actions ? guard.round() + "/24" : "看图") + " · 看屏");
             background(() -> {
                 if (current != this) return;
                 ScreenWindow snap = new ScreenWindow(ScreenTaskService.this);
+                Log.i("QingyanScreen","round " + guard.round() + " pkg=" + snap.pkg + " winId=" + snap.id + " controls=" + snap.targets.size());
                 main.post(() -> screenshot(snap,false));
             });
         }
@@ -446,6 +450,7 @@ public final class ScreenTaskService extends AccessibilityService {
 
         void accept(ScreenWindow frame, ScreenPlanner.Step step) {
             if (!alive()) return;
+            Log.i("QingyanScreen","round " + guard.round() + " step=" + step.action + " target=" + step.target + " xy=" + step.x + "," + step.y);
             if (!guard.allowStep(step.action,frame.attemptKey(step),now())) {
                 finish("连续重复同一操作或已达轮次上限，已停止。",false);
                 return;
@@ -458,6 +463,7 @@ public final class ScreenTaskService extends AccessibilityService {
                 finish("已交回给你：\n" + step.text,false);
                 return;
             }
+            if (indicator != null) indicator.setText("轻言 " + guard.round() + "/24 · " + step.action);
             if ("wait".equals(step.action)) {
                 history.append("wait\n");
                 main.postDelayed(this::capture,1500);

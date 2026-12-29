@@ -1,6 +1,6 @@
 """Strict outbound adapters. Only the operator chooses the model origin."""
-import http.client, json, os, re, math
-from urllib.parse import urlsplit
+import http.client, html, json, os, re, math
+from urllib.parse import urlsplit, urlencode, parse_qs, quote as urlquote
 from mind import Fault, clean
 
 def encode(x):
@@ -51,7 +51,10 @@ class Gateway:
         self.ready=bool(self.endpoint.startswith("https://") and self.model and self.key and
                         self.protocol in ("openai","anthropic") and
                         all(math.isfinite(x) and x>0 for x in (self.input,self.output)))
-        self.search_ready=bool(self.tavily and 0<self.search_cost<1000)
+        self.tavily_ready=bool(self.tavily and 0<self.search_cost<1000)
+        self.gemini_search=bool(self.ready and urlsplit(self.endpoint).hostname=="generativelanguage.googleapis.com")
+        self.search_ready=True
+        if not self.tavily_ready: self.search_cost=0.0
 
     def quote(self,prompt,cap):
         # Deliberately conservative pre-authorisation for unknown tokenisers.
@@ -103,14 +106,114 @@ class Gateway:
             raise Fault("没有收到有效文字。请确认模型支持文字输出或关闭超长推理。",502) from None
 
     def search(self,q):
-        if not self.search_ready: raise Fault("未配置检索服务或调用单价。")
-        result=fetch("https://api.tavily.com/search",{"Authorization":"Bearer "+self.tavily},
-            {"query":q,"search_depth":"basic","max_results":4,"include_raw_content":False,
-             "include_images":False,"include_answer":False},18)
-        items=[]
-        for x in result.get("results",[])[:4]:
-            url=clean(x.get("url"),500)
-            if not re.match(r'^https://[^@\s/?#]+(?:/|$)',url): continue
-            items.append({"title":clean(x.get("title"),90),"url":url,"excerpt":clean(x.get("content"),850)})
-        if not items: raise Fault("没有找到可用的 HTTPS 来源。",502)
+        if self.gemini_search:
+            items=gemini_google_search(self.model,self.key,q)
+            if items: return items
+        if self.tavily_ready:
+            result=fetch("https://api.tavily.com/search",{"Authorization":"Bearer "+self.tavily},
+                {"query":q,"search_depth":"basic","max_results":4,"include_raw_content":False,
+                 "include_images":False,"include_answer":False},18)
+            items=[]
+            for x in result.get("results",[])[:4]:
+                url=clean(x.get("url"),500)
+                if not re.match(r'^https://[^@\s/?#]+(?:/|$)',url): continue
+                items.append({"title":clean(x.get("title"),90),"url":url,"excerpt":clean(x.get("content"),850)})
+            if items: return items
+        items=free_search_ddg(q) or free_search_wiki(q)
+        if not items: raise Fault("联网搜索暂时未返回结果，请稍后再试。",502)
         return items
+
+def gemini_google_search(model,key,q):
+    model_id=model.split("/",1)[1] if model.startswith("models/") else model
+    if not re.fullmatch(r"[A-Za-z0-9._-]{1,120}",model_id): return []
+    url=f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent"
+    payload={
+        "contents":[{"role":"user","parts":[{"text":"请使用 Google 搜索以下主题，并用简洁中文总结最新事实与要点："+q}]}],
+        "tools":[{"google_search":{}}],
+        "generationConfig":{"maxOutputTokens":1024},
+    }
+    try:
+        data=fetch(url,{"x-goog-api-key":key},payload,30)
+    except Exception:
+        return []
+    cand=(data.get("candidates") or [{}])[0]
+    parts=cand.get("content",{}).get("parts") or []
+    summary=clean("".join(p.get("text","") for p in parts if isinstance(p,dict)),850)
+    meta=cand.get("groundingMetadata") or {}
+    chunks=meta.get("groundingChunks") or []
+    supports=meta.get("groundingSupports") or []
+    snippets={}
+    for sup in supports:
+        seg=clean((sup.get("segment") or {}).get("text",""),300)
+        if not seg: continue
+        for idx in sup.get("groundingChunkIndices") or []:
+            snippets.setdefault(idx,[]).append(seg)
+    items=[]
+    for i,ch in enumerate(chunks):
+        web=ch.get("web") if isinstance(ch,dict) else None
+        if not isinstance(web,dict): continue
+        uri=clean(web.get("uri"),500)
+        if not re.match(r'^https://[^@\s/?#]+(?:/|$)',uri): continue
+        title=clean(web.get("title"),90) or "Google 搜索结果"
+        excerpt=clean(" ".join(snippets.get(i,[])),850) or summary or title
+        items.append({"title":title,"url":uri,"excerpt":excerpt})
+        if len(items)>=4: break
+    if not items and summary:
+        items.append({"title":"Google 搜索 · "+clean(q,60),"url":"https://www.google.com/search?q="+urlquote(q),"excerpt":summary})
+    return items
+
+def _get_text(host,path,timeout=15):
+    c=http.client.HTTPSConnection(host,timeout=timeout)
+    try:
+        c.request("GET",path,headers={
+            "User-Agent":"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Accept":"text/html,application/json;q=0.9,*/*;q=0.8",
+            "Accept-Language":"zh-CN,zh;q=0.9,en;q=0.8",
+        })
+        r=c.getresponse()
+        if r.status!=200: return ""
+        return r.read(1_000_000).decode("utf8","replace")
+    except Exception:
+        return ""
+    finally:
+        c.close()
+
+def _strip_tags(s):
+    return clean(html.unescape(re.sub(r"<[^>]+>"," ",s)),850)
+
+def free_search_ddg(q):
+    body=_get_text("html.duckduckgo.com","/html/?"+urlencode({"q":q,"kl":"cn-zh"}))
+    if not body: return []
+    links=re.findall(r'<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>',body,re.S)
+    snippets=re.findall(r'class="result__snippet"[^>]*>(.*?)</(?:a|div|span)>',body,re.S)
+    items=[]
+    for i,(href,raw_title) in enumerate(links):
+        href=html.unescape(href)
+        if "uddg=" in href:
+            qs=parse_qs(urlsplit(href).query)
+            href=(qs.get("uddg") or [""])[0]
+        if href.startswith("//"): href="https:"+href
+        url=clean(href,500)
+        if not re.match(r'^https://[^@\s/?#]+(?:/|$)',url): continue
+        title=_strip_tags(raw_title)[:90]
+        excerpt=_strip_tags(snippets[i]) if i<len(snippets) else ""
+        if title: items.append({"title":title,"url":url,"excerpt":excerpt or title})
+        if len(items)>=4: break
+    return items
+
+def free_search_wiki(q):
+    for host in ("zh.wikipedia.org","en.wikipedia.org"):
+        body=_get_text(host,"/w/api.php?"+urlencode({"action":"query","list":"search","format":"json","utf8":1,"srlimit":4,"srsearch":q}))
+        if not body: continue
+        try: data=json.loads(body)
+        except Exception: continue
+        rows=data.get("query",{}).get("search") or []
+        items=[]
+        for r in rows[:4]:
+            title=clean(r.get("title"),90)
+            if not title: continue
+            url="https://"+host+"/wiki/"+urlquote(title.replace(" ","_"))
+            excerpt=_strip_tags(r.get("snippet",""))
+            items.append({"title":title,"url":url,"excerpt":excerpt or title})
+        if items: return items
+    return []

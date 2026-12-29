@@ -340,7 +340,7 @@ final class CloudController {
                 option.setFilterTouchesWhenObscured(true);
                 option.setOnCheckedChangeListener((button,checked) -> { if (checked) selected[0]=duration; });
                 choices.addView(option);
-                if (duration == 1) option.setChecked(true);
+                if (duration == 5) { selected[0] = 5; option.setChecked(true); }
             }
             AlertDialog confirm = builder.setTitle("允许这次操作？").setView(scroll)
                     .setNegativeButton("取消",(d,w) -> reply("decision","未授权。",null,null))
@@ -364,7 +364,9 @@ final class CloudController {
             try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
             throw PhoneAction.invalid();
         }
-        if ("screen_task".equals(approved.kind)) {
+        boolean wantAuto = "screen_task".equals(approved.kind)
+                || ("open_app".equals(approved.kind) && Build.VERSION.SDK_INT >= 34 && ScreenTaskService.connected());
+        if (wantAuto) {
             if (Build.VERSION.SDK_INT < 34) {
                 try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
                 throw error("自主操控屏幕需要 Android 14 或更高版本。");
@@ -377,40 +379,59 @@ final class CloudController {
             try { vision = ScreenTaskActivity.readModel(activity,true); }
             catch (Exception e) { vision = null; }
             if (vision == null) {
-                try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
-                throw error("请先在首页配置一个支持看图的视觉模型。");
+                if ("screen_task".equals(approved.kind)) {
+                    try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
+                    throw error("请先在首页配置一个支持看图的视觉模型。");
+                }
+                wantAuto = false;
             }
-            final ScreenTaskActivity.Model chosen = vision;
-            final String goal = approved.reason;
-            activity.runOnUiThread(() -> {
-                boolean started = false;
-                if (visible() && p.matches(profile) && System.currentTimeMillis() < approved.expires
-                        && android.os.SystemClock.elapsedRealtime() < deadline) {
-                    try {
-                        Intent targetIntent = ScreenTaskService.resolveLaunch(activity,approved.target);
-                        if (targetIntent == null) targetIntent = ScreenTaskService.resolveLaunch(activity,goal);
-                        String pkg = targetIntent != null && targetIntent.getPackage() != null
-                                ? targetIntent.getPackage() : "";
-                        ScreenTaskService.begin(activity,targetIntent,pkg,goal,true,
-                                chosen.protocol,chosen.url,chosen.key,chosen.name,
-                                (resultText, ok) -> run("decision",() -> {
-                                    require(p);
-                                    JSONObject cmd = choice(action.id,"done",minutes)
-                                            .put("result",resultText == null ? "" : resultText);
-                                    complete("decision",p,call(p,cmd),null);
-                                }));
-                        started = true;
-                    } catch (Exception ignored) { }
-                }
-                if (!started) {
-                    run("decision",() -> {
-                        require(p);
-                        JSONObject updated = call(p,choice(action.id,"revoke",minutes));
-                        complete("decision",p,updated,"无法启动屏幕操控任务，请确认无障碍服务已连接且轻言在前台。");
-                    });
-                }
-            });
-            return;
+            if (wantAuto) {
+                final ScreenTaskActivity.Model chosen = vision;
+                final String goal = approved.reason.isEmpty() ? ("打开" + approved.target) : approved.reason;
+                activity.runOnUiThread(() -> {
+                    boolean started = false;
+                    String failReason = "";
+                    if (visible() && p.matches(profile) && System.currentTimeMillis() < approved.expires
+                            && android.os.SystemClock.elapsedRealtime() < deadline) {
+                        try {
+                            Intent targetIntent = null;
+                            if ("open_app".equals(approved.kind)) {
+                                try { targetIntent = intent(approved); } catch (Exception ignored) { }
+                            }
+                            if (targetIntent == null) targetIntent = ScreenTaskService.resolveLaunch(activity,approved.target);
+                            if (targetIntent == null) targetIntent = ScreenTaskService.resolveLaunch(activity,goal);
+                            String pkg = targetIntent != null && targetIntent.getPackage() != null
+                                    ? targetIntent.getPackage() : "";
+                            android.util.Log.i("QingyanScreen","Cloud starting screen task kind=" + approved.kind
+                                    + " target=" + approved.target + " resolvedPkg=" + pkg);
+                            ScreenTaskService.begin(activity,targetIntent,pkg,goal,true,
+                                    chosen.protocol,chosen.url,chosen.key,chosen.name,
+                                    (resultText, ok) -> run("decision",() -> {
+                                        require(p);
+                                        JSONObject cmd = choice(action.id,"done",minutes)
+                                                .put("result",resultText == null ? "" : resultText);
+                                        complete("decision",p,call(p,cmd),null);
+                                    }));
+                            started = true;
+                        } catch (Exception e) {
+                            failReason = e.getClass().getSimpleName() + ": " + e.getMessage();
+                            android.util.Log.e("QingyanScreen","Cloud start failed",e);
+                        }
+                    } else {
+                        failReason = "activity not visible or grant expired";
+                        android.util.Log.w("QingyanScreen","Cloud start skipped: " + failReason);
+                    }
+                    if (!started) {
+                        final String detail = failReason;
+                        run("decision",() -> {
+                            require(p);
+                            JSONObject updated = call(p,choice(action.id,"revoke",minutes));
+                            complete("decision",p,updated,"无法启动屏幕操控任务（" + detail + "），请确认无障碍已连接。");
+                        });
+                    }
+                });
+                return;
+            }
         }
         activity.runOnUiThread(() -> {
             boolean started = false;

@@ -111,7 +111,7 @@ class Service:
         if p["auto"] and not p["paused"] and not self.api.ready and ("auto" in q or "paused" in q):
             raise Fault("请先在服务器配置模型、密钥和单价。")
         if p["web"] and (not self.api.search_ready or not p["interests"]) and not p["paused"] and op!="pause":
-            raise Fault("请先填写公开兴趣，并配置 Tavily 密钥及单次费用。")
+            raise Fault("请先在「性格设置」中填写公开兴趣，再开启联网搜索。")
         if not p["remember"]: self.s["pending"]=[]
         if not p["phone"] or p["paused"] or ("auto" in q and not p["auto"]): revoke(self.s)
         self.s["settings"]=p
@@ -131,7 +131,7 @@ class Service:
             target.update(status="approved",expires=t+minutes*60000)
         elif op in ("reject","revoke") and prev in ("pending","approved"):
             target["status"]="rejected" if op=="reject" else "revoked"
-        elif op=="done" and prev=="approved":
+        elif op=="done" and prev in ("approved","expired"):
             target["status"]="done"
             result=clean(c.get("result"),800)
             if result:
