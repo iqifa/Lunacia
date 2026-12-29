@@ -2,7 +2,9 @@
 
 这是 Android 客户端、单人云端伙伴服务和网页管理台的完整源码。安装 APK 可使用本地直连聊天。自主活动和跨时间记忆需要部署 cloud 目录中的服务。服务器由你控制，软件内没有内置公共账号。
 
-[云端部署指南](cloud/README.md) · [管理台预览](docs/admin.png) · [手机对话预览](docs/chat.png)
+[从买服务器到手机连接](docs/deploy-ubuntu.md) · [云端功能与运维](cloud/README.md) · [管理台预览](docs/admin.png) · [手机对话预览](docs/chat.png)
+
+首次上云建议从 Ubuntu 24.04 LTS、2 核 4 GB 的轻量服务器起步。跟着 [中文部署教程](docs/deploy-ubuntu.md) 配好域名、HTTPS、模型和备份。也可以下载 [离线命令助手](docs/deploy-helper.html)，用浏览器打开，输入公网 IP 和域名即可生成对应命令。
 
 想先了解动机如何变化，可以下载并用浏览器打开 [离线动机模拟器](docs/motives.html)。它在本机计算，无需 API Key。预览图使用模拟数据。
 

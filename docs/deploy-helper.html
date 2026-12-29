@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Lunacia · 部署命令助手</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#20243c;--muted:#535e7b;--line:#dfe3f0;--blue:#5346cf}
+body{background:#f5f6fc;color:var(--ink);font:15px/1.75 system-ui,"Microsoft YaHei",sans-serif;margin:0}
+main{width:min(880px,94%);margin:40px auto 60px}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:24px}
+strong{letter-spacing:.04em;font-size:18px}
+strong:before{content:"";display:inline-block;width:26px;height:26px;vertical-align:-5px;margin-right:9px;border-radius:50%;background:radial-gradient(circle at 70% 25%,#f5f6fc 0 44%,transparent 46%),linear-gradient(45deg,#5146d9,#998eff)}
+a{color:var(--blue);text-underline-offset:4px}
+h1{font-size:clamp(26px,5vw,36px);margin:0;line-height:1.35}
+p{color:var(--muted);margin:8px 0 14px}
+section{padding:24px 28px;background:white;border:1px solid var(--line);border-radius:17px;margin:15px 0;box-shadow:0 4px 12px #19256004}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px}
+label{font-weight:600}
+input{width:100%;border-radius:9px;border:1px solid #b9c0d6;padding:12px;margin-top:6px;font:16px monospace;color:var(--ink)}
+:focus-visible{outline:3px solid #978aff;outline-offset:2px}
+[aria-invalid="true"]{border-color:#c83e4d}
+#status{font-size:14px;color:var(--blue);margin-bottom:0}
+h2{margin:0 0 10px;font-size:19px;display:flex;align-items:center;gap:12px}
+h2 span{background:#efedff;color:var(--blue);font:600 15px/31px system-ui;border-radius:10px;min-width:31px;text-align:center}
+h3{font-size:15px;margin:18px 0 5px}
+.snippet{display:flex;align-items:flex-start;gap:10px;background:#21273f;color:#f3f4ff;border-radius:10px;padding:12px;margin:8px 0}
+pre{flex:1;margin:3px 0 3px 3px;font:14px/1.65 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+button{font:inherit;font-size:13px;flex:none;background:#404b76;color:white;border:0;border-radius:7px;cursor:pointer;padding:4px 11px}
+button:hover:enabled{background:var(--blue)}
+button:disabled{opacity:.56;cursor:default}
+.tip{padding:10px 14px;background:#fff7e8;border-radius:9px;color:#74531a;font-size:14px}
+code{font:14px monospace;color:var(--blue);overflow-wrap:anywhere}
+details{margin:16px 0 0}
+summary{cursor:pointer;font-weight:600}
+footer{color:var(--muted);font-size:14px;text-align:center}
+@media(max-width:610px){main{margin-top:20px}.fields{grid-template-columns:1fr;gap:10px}section{padding:17px 14px}pre{font-size:13px}h2{font-size:17px}.snippet{gap:6px;padding:9px}button{padding:4px 8px}}
+</style>
+</head>
+<body>
+<main>
+<header><strong>Lunacia</strong><a href="https://github.com/iqifa/Lunacia/blob/main/docs/deploy-ubuntu.md" target="_blank" rel="noreferrer">查看 GitHub 图文教程 ↗</a></header>
+<h1>生成你的部署命令</h1>
+<p>适用于全新 Ubuntu Server 24.04 LTS。页面在本机生成命令，复制后到对应终端逐段执行。这里无需输入密码、API Key 或令牌。</p>
+<noscript>请启用浏览器 JavaScript，或直接使用图文教程。</noscript>
+<section>
+<h2>服务器信息</h2>
+<div class="fields">
+<label>公网 IPv4<input id="ip" autocomplete="off" spellcheck="false" placeholder="例如 203.0.113.10" maxlength="15"></label>
+<label>完整域名<input id="host" autocomplete="off" spellcheck="false" placeholder="例如 ai.example.com" maxlength="253"></label>
+</div>
+<p id="status" role="status"></p>
+</section>
+<section>
+<h2><span>1</span>解析域名并登录 · 电脑 PowerShell</h2>
+<p>添加 A 记录指向服务器公网 IP。在云防火墙允许 TCP 80、443，SSH 的 22 仅限自己电脑的出口 IP。无需开放 8787。</p>
+<div class="snippet"><pre>Resolve-DnsName ai.example.com -Type A</pre><button type="button">复制</button></div>
+<p>等上面的命令返回目标公网 IP 后再连接。下方使用 Ubuntu 默认账号。如果从云厂商控制台登录，可跳过 SSH 命令。</p>
+<div class="snippet"><pre>ssh ubuntu@203.0.113.10</pre><button type="button">复制</button></div>
+</section>
+<section>
+<h2><span>2</span>安装 Docker · 服务器终端</h2>
+<p>后续均使用有 sudo 权限的普通用户。首次安装只需运行一次，已有 Docker 的机器请先看完整教程。</p>
+<div class="snippet"><pre>sudo apt-get update &amp;&amp;
+sudo apt-get install -y git curl python3 ca-certificates docker.io docker-compose-v2 docker-buildx &amp;&amp;
+sudo systemctl enable --now docker &amp;&amp;
+sudo docker compose version</pre><button type="button">复制</button></div>
+</section>
+<section>
+<h2><span>3</span>获取代码和初始化 · 服务器终端</h2>
+<p>确认上一步显示 Compose 版本后继续。已有 Lunacia 目录请先备份并查阅更新步骤。</p>
+<div class="snippet"><pre>cd ~ &amp;&amp;
+git clone --branch main https://github.com/iqifa/Lunacia.git &amp;&amp;
+cd ~/Lunacia/cloud &amp;&amp;
+python3 init.py</pre><button type="button">复制</button></div>
+<h3>向导第一项填入以下域名</h3>
+<div class="snippet"><pre>ai.example.com</pre><button type="button">复制</button></div>
+<p>输入 y 配置模型，依次选择服务商、模型 ID、API Key 和每百万 Token 的输入、输出人民币价格。搜索可回车跳过。请在终端直接输入密钥。</p>
+</section>
+<section>
+<h2><span>4</span>启动与检查 · 服务器终端</h2>
+<p>向导显示已保存后，执行以下命令。首次构建需要下载依赖。</p>
+<div class="snippet"><pre>cd ~/Lunacia/cloud &amp;&amp;
+sudo docker compose config --quiet &amp;&amp;
+sudo docker compose up -d --build &amp;&amp;
+sudo docker compose ps</pre><button type="button">复制</button></div>
+<p>确认 companion 和 gateway 均已启动。等待 HTTPS 证书签发，出现 <code>{"ok":true}</code> 后继续。</p>
+<div class="snippet"><pre>curl -fsS --retry 8 --retry-all-errors --retry-delay 5 https://ai.example.com/health</pre><button type="button">复制</button></div>
+<details><summary>没有成功？查看服务日志</summary>
+<p>检查域名解析、端口与镜像下载。分享日志前请隐去凭据和私人内容。</p>
+<div class="snippet"><pre>cd ~/Lunacia/cloud &amp;&amp;
+sudo docker compose ps &amp;&amp;
+sudo docker compose logs --tail=60 gateway companion</pre><button type="button">复制</button></div>
+</details>
+</section>
+<section>
+<h2><span>5</span>登录管理台和手机</h2>
+<p class="tip">下方深色框分别是要打开的网址和在服务器运行的命令。命令输出为私密令牌，请勿截图、发送或填入此页面。</p>
+<h3>管理台地址 · 在浏览器打开</h3>
+<div class="snippet"><pre>https://ai.example.com/admin/</pre><button type="button">复制</button></div>
+<h3>读取管理令牌 · 在服务器运行</h3>
+<div class="snippet"><pre>cd ~/Lunacia/cloud &amp;&amp;
+python3 -c 'import json; print(json.load(open("data/private.json"))["ADMIN_TOKEN"])'</pre><button type="button">复制</button></div>
+<h3>服务器地址 · 填入轻言「云端伙伴」</h3>
+<div class="snippet"><pre>https://ai.example.com</pre><button type="button">复制</button></div>
+<h3>读取设备令牌 · 在服务器运行</h3>
+<div class="snippet"><pre>cd ~/Lunacia/cloud &amp;&amp;
+python3 -c 'import json; print(json.load(open("data/private.json"))["DEVICE_TOKEN"])'</pre><button type="button">复制</button></div>
+<p>点「保存并连接」后试发一条消息。确认收到模型回复，再到「自动调度」设置预算并开启「自动运行」。要主动来信，还需在「安全控制」中开启「主动发消息」。</p>
+</section>
+<footer>请定期分别备份数据库与原始密钥。恢复和更新步骤见图文教程。</footer>
+</main>
+<script>
+'use strict';
+const ip = document.getElementById('ip');
+const host = document.getElementById('host');
+const statusLine = document.getElementById('status');
+const entries = Array.from(document.querySelectorAll('.snippet'), box => {
+  const pre = box.querySelector('pre');
+  const button = box.querySelector('button');
+  const original = pre.textContent;
+  button.disabled = true;
+  let timer;
+  button.addEventListener('click', async () => {
+    clearTimeout(timer);
+    try {
+      await navigator.clipboard.writeText(pre.textContent);
+      button.textContent = '已复制';
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(pre);
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      button.textContent = '请手动复制';
+    }
+    timer = setTimeout(() => button.textContent = '复制', 2000);
+  });
+  return {original, pre, button};
+});
+function render() {
+  const addr = ip.value.trim();
+  const domain = host.value.trim().toLowerCase();
+  const parts = addr.split('.');
+  const validIP = parts.length === 4 && parts.every(x => /^(0|[1-9]\d{0,2})$/.test(x) && Number(x) <= 255);
+  const validHost = domain.length <= 253 && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain);
+  ip.setAttribute('aria-invalid', String(!!addr && !validIP));
+  host.setAttribute('aria-invalid', String(!!domain && !validHost));
+  statusLine.textContent = addr && !validIP ? '请检查 IPv4 的四段数字。'
+    : domain && !validHost ? '只填域名，去掉 https://、端口和路径。'
+    : !validHost ? '填写域名后即可复制含地址的命令。'
+    : !validIP ? '域名格式正确。需要 SSH 命令时再填公网 IP。'
+    : '地址已代入。页面只检查格式，解析结果请在第 1 步确认。';
+  for (const {original, pre, button} of entries) {
+    pre.textContent = original.replaceAll('203.0.113.10', validIP ? addr : '<公网 IPv4>')
+        .replaceAll('ai.example.com', validHost ? domain : '<你的域名>');
+    button.textContent = '复制';
+    button.disabled = (!validIP && original.includes('203.0.113.10')) ||
+      (!validHost && original.includes('ai.example.com'));
+  }
+}
+ip.addEventListener('input', render);
+host.addEventListener('input', render);
+render();
+</script>
+</body>
+</html>
