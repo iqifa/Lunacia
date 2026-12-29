@@ -42,6 +42,10 @@ final class PhoneAction {
                 if (!target.isEmpty() && !"clock".equals(target)) throw invalid();
                 description = "打开闹钟编辑器，时间和保存由你决定";
                 break;
+            case "screen_task":
+                if (reason.trim().isEmpty()) throw invalid();
+                description = "自主操控手机：" + (target.isEmpty() ? "自动识别应用" : "打开「" + target + "」");
+                break;
             case "open_app":
                 switch (target) {
                     case "wechat": description = "打开微信"; break;

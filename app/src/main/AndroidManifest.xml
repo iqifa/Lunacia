@@ -5,6 +5,14 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.LAUNCHER"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN"/>
+            <category android:name="android.intent.category.HOME"/>
+        </intent>
         <package android:name="com.tencent.mm" />
         <package android:name="tv.danmaku.bili" />
         <package android:name="com.autonavi.minimap" />
@@ -19,6 +27,18 @@
         android:enableOnBackInvokedCallback="false"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme">
+        <activity android:name=".ScreenTaskActivity" android:exported="false"
+            android:windowSoftInputMode="adjustResize"/>
+        <service android:name=".ScreenTaskService"
+            android:enabled="@bool/window_capture_supported"
+            android:label="@string/screen_task_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService"/>
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/screen_task"/>
+        </service>
         <service android:name="cn.qingyan.chat.CloudJob"
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:exported="true" />

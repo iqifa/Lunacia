@@ -66,6 +66,7 @@
   <footer>
     <button id="jump" class="icon" aria-label="回到底部" hidden><i data-icon="bottom"></i></button>
     <div id="compose">
+      <button id="screenTask" aria-label="屏幕任务"><i data-icon="screen"></i><span>屏幕任务</span></button>
       <textarea id="prompt" aria-label="输入消息" placeholder="输入消息…" maxlength="16000" rows="1" autocapitalize="off" autocomplete="off"></textarea>
       <button id="send" aria-label="发送" disabled><i data-icon="send"></i></button>
     </div>
@@ -150,6 +151,12 @@
     <div id="cloudEntries"></div>
   </main>
   <main id="cloudAccess" class="cloud-page" hidden>
+    <section class="cloud-book">
+      <div class="cloud-row"><i data-icon="screen"></i>
+        <div><h3>屏幕任务</h3><small>仅在手机上授权，直连本机选定的视觉模型</small></div>
+        <button id="cloudScreenTask" class="link">打开</button>
+      </div>
+    </section>
     <h3>手机操作请求</h3>
     <p>允许后只会打开一次目标。你可以拒绝请求，或撤销尚未执行的授权。</p>
     <div id="cloudRequests"></div>

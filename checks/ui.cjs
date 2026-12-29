@@ -70,6 +70,7 @@ async function run(browser){
  assert.equal(await $('#cloudEntries button').count(),0);assert(!(await $('#cloudDiary').textContent()).includes('不可展示的私人正文'));
  cloud.diary[0].shared=true;cloud.diary[0].text='分享内容';await response('sync',cloud);assert((await $('#cloudDiary').textContent()).includes('分享内容'));
  await click('#cloudAccessTab');await shot('cloud-access');
+ await click('#cloudScreenTask');await wait(60);assert.deepEqual(await cmd(),{op:'screenTask'});
  assert.equal(await $('#cloudRequests .cloud-grant').count(),1);assert.equal(await $('#cloudCount').innerText(),'1');
  await click('.cloud-grant');assert.deepEqual(await check('decision'),{op:'cloud',action:'decision',id:'s1',decision:'approve'});
  await response('decision',null,{ok:false,error:'已取消授权'});await $('.cloud-reject').first().click();assert.equal((await check('decision')).decision,'reject');
@@ -97,6 +98,7 @@ async function run(browser){
  await response('disconnect',null,{origin:'',connected:false});assert.equal(await $('#cloudPrompt').inputValue(),'');
  await click('#cloudBack');await $('#prompt').fill('');await page.setViewportSize({width:393,height:825});await show({type:'theme',value:'light'});
  console.log('Companion setup, isolation, HTTPS validation, retry nonce, proactive messages, upload, removal, diary sharing, approval/rejection/revocation, offline, notifications, compact mode and disconnect passed.');
+ await click('#screenTask');await wait(60);assert.deepEqual(await cmd(),{op:'screenTask'});
  await click('#connect');await shot('picker');
  assert.equal(await $('.item').count(),10);
  await click('.item:first-child button:first-child');await shot('setup');

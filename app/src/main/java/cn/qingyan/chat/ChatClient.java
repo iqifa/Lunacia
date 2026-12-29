@@ -69,14 +69,19 @@ public final class ChatClient {
         }
     }
 
-    public void run(String protocol, String endpoint, String key, String model,
-                    JSONArray messages, Listener listener) throws Exception {
+    private boolean validate(String protocol, String endpoint, String key, String model) throws Problem {
         checkCancelled();
         if (!validEndpoint(endpoint)) throw new Problem("请填写有效的 HTTPS 接口地址。");
         boolean claude = "anthropic".equals(protocol);
         if (!claude && !"openai".equals(protocol)) throw new Problem("请选择支持的接口类型。");
         if (key == null || !key.matches("[!-~]*")) throw new Problem("请检查密钥中是否有空格或换行。");
         if (model == null || model.trim().isEmpty()) throw new Problem("请填写模型名称。");
+        return claude;
+    }
+
+    public void run(String protocol, String endpoint, String key, String model,
+                    JSONArray messages, Listener listener) throws Exception {
+        boolean claude = validate(protocol, endpoint, key, model);
         if (messages == null || messages.length() == 0) throw new Problem("请输入消息。");
         reasoning = needsReasoning(protocol, endpoint, model) ? new StringBuilder() : null;
         JSONArray history = new JSONArray();
@@ -100,20 +105,33 @@ public final class ChatClient {
         } else if ("api.moonshot.cn".equalsIgnoreCase(uri.getHost()) && "kimi-k3.2-flash".equals(model)) {
             body.put("reasoning_effort", "low");
         }
+        post(uri, key, claude, body, input -> { read(input, claude, listener); return null; });
+    }
+
+    interface Response<T> { T read(InputStream input) throws Exception; }
+
+    // A frame has a separate response contract. Never route it through chat history or SSE.
+    <T> T single(String protocol, String endpoint, String key, JSONObject body, Response<T> reader) throws Exception {
+        boolean claude = validate(protocol, endpoint, key, body.getString("model"));
+        return post(URI.create(endpoint), key, claude, body.put("stream", false), reader);
+    }
+
+    private <T> T post(URI uri, String key, boolean claude, JSONObject body, Response<T> reader) throws Exception {
+        boolean stream = body.getBoolean("stream");
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
         HttpsURLConnection c = (HttpsURLConnection) uri.toURL().openConnection();
         connection = c;
         try {
             checkCancelled();
             c.setConnectTimeout(20000);
-            c.setReadTimeout(120000);
+            c.setReadTimeout(stream ? 120000 : 45000);
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setRequestMethod("POST");
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(payload.length);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-            c.setRequestProperty("Accept", "text/event-stream, application/json");
+            c.setRequestProperty("Accept", stream ? "text/event-stream, application/json" : "application/json");
             if (claude) c.setRequestProperty("anthropic-version", "2023-06-01");
             if (!key.isEmpty()) {
                 if (claude) c.setRequestProperty("x-api-key", key);
@@ -127,10 +145,10 @@ public final class ChatClient {
             int status = c.getResponseCode();
             checkCancelled();
             if (status < 200 || status >= 300) throw httpError(status);
-            try (InputStream input = c.getInputStream()) {
-                read(input, claude, listener);
-            }
+            T result;
+            try (InputStream input = c.getInputStream()) { result = reader.read(input); }
             checkCancelled();
+            return result;
         } catch (Exception e) {
             checkCancelled();
             throw e;

@@ -328,8 +328,8 @@ final class CloudController {
             scroll.addView(panel);
             TextView detail = new TextView(builder.getContext());
             detail.setTextSize(16);
-            detail.setText(action.description + "\n\n申请理由：" + action.reason
-                    + "\n\n仅打开一次，不代替你发送消息或付款。\n授权有效期");
+            detail.setText(action.description + "\n\n任务与理由：" + action.reason
+                    + "\n\n授权有效期");
             panel.addView(detail);
             RadioGroup choices = new RadioGroup(builder.getContext());
             panel.addView(choices);
@@ -363,6 +363,54 @@ final class CloudController {
         } catch (Exception invalid) {
             try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
             throw PhoneAction.invalid();
+        }
+        if ("screen_task".equals(approved.kind)) {
+            if (Build.VERSION.SDK_INT < 34) {
+                try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
+                throw error("自主操控屏幕需要 Android 14 或更高版本。");
+            }
+            if (!ScreenTaskService.connected()) {
+                try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
+                throw error("请先在「屏幕任务」中开启「轻言屏幕任务」无障碍服务。");
+            }
+            ScreenTaskActivity.Model vision;
+            try { vision = ScreenTaskActivity.readModel(activity,true); }
+            catch (Exception e) { vision = null; }
+            if (vision == null) {
+                try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
+                throw error("请先在首页配置一个支持看图的视觉模型。");
+            }
+            final ScreenTaskActivity.Model chosen = vision;
+            final String goal = approved.reason;
+            activity.runOnUiThread(() -> {
+                boolean started = false;
+                if (visible() && p.matches(profile) && System.currentTimeMillis() < approved.expires
+                        && android.os.SystemClock.elapsedRealtime() < deadline) {
+                    try {
+                        Intent targetIntent = ScreenTaskService.resolveLaunch(activity,approved.target);
+                        if (targetIntent == null) targetIntent = ScreenTaskService.resolveLaunch(activity,goal);
+                        String pkg = targetIntent != null && targetIntent.getPackage() != null
+                                ? targetIntent.getPackage() : "";
+                        ScreenTaskService.begin(activity,targetIntent,pkg,goal,true,
+                                chosen.protocol,chosen.url,chosen.key,chosen.name,
+                                (resultText, ok) -> run("decision",() -> {
+                                    require(p);
+                                    JSONObject cmd = choice(action.id,"done",minutes)
+                                            .put("result",resultText == null ? "" : resultText);
+                                    complete("decision",p,call(p,cmd),null);
+                                }));
+                        started = true;
+                    } catch (Exception ignored) { }
+                }
+                if (!started) {
+                    run("decision",() -> {
+                        require(p);
+                        JSONObject updated = call(p,choice(action.id,"revoke",minutes));
+                        complete("decision",p,updated,"无法启动屏幕操控任务，请确认无障碍服务已连接且轻言在前台。");
+                    });
+                }
+            });
+            return;
         }
         activity.runOnUiThread(() -> {
             boolean started = false;

@@ -179,6 +179,14 @@ public final class MainActivity extends Activity {
         try {
             JSONObject cmd = new JSONObject(data);
             op = cmd.getString("op");
+            if ("screenTask".equals(op)) {
+                // This opens an empty native form only. Web content cannot grant consent or supply a task.
+                runOnUiThread(() -> {
+                    if (!closed && hasWindowFocus() && !isFinishing())
+                        startActivity(new Intent(this,ScreenTaskActivity.class));
+                });
+                return;
+            }
             if ("cloud".equals(op)) { cloud.handle(cmd); return; }
             String id = cmd.optString("id");
             if ("copy".equals(op)) { copy(cmd.getString("text")); return; }

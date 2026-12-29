@@ -51,6 +51,9 @@ h1{font-size:26px;font-weight:700;letter-spacing:.01em;line-height:1.45}
 footer{flex:none;padding:10px 16px 11px;position:relative}
 #compose,#cloudCompose{border-radius:27px;background:var(--surface);border:1px solid var(--border);box-shadow:0 4px 24px #3333820c,0 1px 4px #33338206;display:flex;align-items:flex-end;padding:8px 8px 8px 18px}
 #compose:focus-within,#cloudCompose:focus-within{border-color:#aca5fa;box-shadow:0 0 0 3px #7c6ef811}
+#screenTask{height:40px;color:var(--purple);margin:0 10px 0 -9px;padding:0 9px;gap:4px;font-size:12px;font-weight:600;background:var(--soft);border-radius:22px}
+#screenTask svg{width:19px;height:19px}
+@media(max-width:360px){#screenTask span{display:none}}
 textarea,input,.body,.bubble{-webkit-user-select:text;user-select:text;caret-color:var(--purple)}
 textarea{width:100%;line-height:24px;resize:none;height:40px;max-height:132px;padding:8px 0;margin:0 10px 0 0;overflow:auto}
 ::placeholder{color:var(--faint);opacity:1}

@@ -131,7 +131,13 @@ class Service:
             target.update(status="approved",expires=t+minutes*60000)
         elif op in ("reject","revoke") and prev in ("pending","approved"):
             target["status"]="rejected" if op=="reject" else "revoked"
-        elif op=="done" and prev=="approved": target["status"]="done"
+        elif op=="done" and prev=="approved":
+            target["status"]="done"
+            result=clean(c.get("result"),800)
+            if result:
+                target["result"]=result
+                self.s["activities"].insert(0,row("手机操控结果",result,t,kind="phone"))
+                del self.s["activities"][60:]
         else: raise Fault("申请过期、已撤销或已使用。",409)
 
     def handle(self,c,role):

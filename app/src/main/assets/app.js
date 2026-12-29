@@ -2,6 +2,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const icons = {
+ screen:'<rect x="4.5" y="2" width="15" height="20" rx="3"/><path d="M10 19h4M12 6l1.4 3.6L17 11l-3.6 1.4L12 16l-1.4-3.6L7 11l3.6-1.4Z"/>',
  cloud:'<path d="M6 19a5 5 0 0 1-.5-10A7 7 0 0 1 19 10a4.6 4.6 0 0 1-1 9zM9 13q3 4 6 0"/>',
  book:'<path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14M6 8.5l3 .5"/>',
  shield:'<path d="m12 2 8 3v5q0 8-8 12-8-4-8-12V5zM8.5 11.5l2.5 2.6 4.8-5"/>',
@@ -302,6 +303,9 @@ function submit(retry){
  post({op:'ask',id:active.id,text:q});
 }
 $('send').onclick=()=>{if(pending)post({op:'cancel'});else submit()};
+$('screenTask').onclick=$('cloudScreenTask').onclick=()=>{
+ if(canOpen())post({op:'screenTask'});
+};
 
 // The local model chat, drafts, and credentials never enter the companion protocol.
 const companion=(()=>{

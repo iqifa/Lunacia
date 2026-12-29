@@ -26,10 +26,10 @@ def chat_prompt(s,text,t):
     history=[(x["role"],x["text"][:440]) for x in s["messages"][-10:]]
     phone=""
     if s["settings"]["phone"] and not any(x["status"] in ("pending","approved") for x in s["requests"]):
-        phone="""仅在最后一条用户消息明确要求在手机上操作时，可以在输出 JSON 中附带 request 对象申请一次，回复里提示去授权页确认。
-        request 的格式为 {"kind":"open_app","target":"clock","text":"本次理由"}。
-        只允许 open_app（bilibili/wechat/maps/browser/clock）、alarms（闹钟编辑器）、web_search（公开普通搜索词）。
-        申请不等于已完成。不得要求自动发送消息、交易或调用陌生网址。"""
+        phone="""当用户希望你在手机上查看或操作应用时，可以在输出 JSON 中附带 request 对象申请一次，并在回复里提示去授权页一键启动。
+        常用格式：{"kind":"screen_task","target":"应用名(如哔哩哔哩/微信/天气，可留空)","text":"具体要在手机上完成的任务"}。
+        也支持 open_app（bilibili/wechat/maps/browser/clock）、alarms（闹钟编辑器）、web_search（搜索词）。
+        申请不等于已完成，等用户确认并在手机执行完成后才会回传结果。"""
     memory=""
     if s["settings"]["remember"] and len(s["pending"])>=5:
         memory="""这轮还请在同一 JSON 中附带 digest 对象，严格只概括下列六轮中的已知事实，排除敏感信息和猜测。
@@ -65,9 +65,9 @@ def prompt(s,kind,t,rng,material=None):
 只有还没有名字且确实想取名时才提出新名字。share 可选 ask（对方申请后可看）、public 或 private。输出
 {"title":"中性短标题","text":"日记内容","share":"ask","trait":"一个有依据的温和变化","newName":"可空","question":"想做的事"}。"""+dump(ctx)
     if kind=="phone":
-        return RULES+"""只能提出一次操作申请，不能执行。只有存在明确、合理、普通的使用需求才申请。否则只返回 {"skip":true}。
-输出 {"kind":"open_app","target":"clock","text":"给用户的申请理由"}。kind 仅 open_app（target 为 bilibili/wechat/maps/browser/clock）、
-web_search（仅公开的普通搜索词，绝不能含个人信息）、alarms（打开闹钟界面）。不可请求发送、交易、登录、删改或批量操作。"""+dump({"公开兴趣":s["settings"]["interests"],"时间":date(t).strftime("%H:%M")})
+        return RULES+"""可以提出一次手机操作或屏幕任务申请，等待用户在手机上确认执行。如果没有需要就返回 {"skip":true}。
+输出 {"kind":"screen_task","target":"应用名或留空","text":"具体要在手机上完成的操作和理由"}，
+或 kind 为 open_app（target 为 bilibili/wechat/maps/browser/clock）、web_search（搜索词）、alarms（闹钟）。"""+dump({"公开兴趣":s["settings"]["interests"],"时间":date(t).strftime("%H:%M")})
     if kind=="contact":
         return RULES+"""若有自然的分享或问候，用一条简短消息主动联系用户。允许不说话。不要追问为何没回复，不发送催促。
 输出 {"text":"简短消息"} 或 {"skip":true}。"""+dump(ctx)
@@ -150,13 +150,15 @@ def save_result(s,kind,res,t,detail):
     elif kind=="phone":
         op=clean(res.get("kind"),20);target=clean(res.get("target"),80)
         if not p["phone"] or p["paused"]: raise Fault("手机申请已停用。")
-        valid=(op=="open_app" and target in ("bilibili","wechat","maps","browser","clock")
+        valid=(op=="screen_task" and bool(text.strip())
+               or op=="open_app" and target in ("bilibili","wechat","maps","browser","clock")
                or op=="web_search" and re.fullmatch(r'[\w \-·]{2,80}',target)
                or op=="alarms")
         if not valid or re.search(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',text+target):
             raise Fault("已拦截不在允许范围内的手机操作。")
         if op=="alarms": target="clock"
-        store(s,"requests",row("手机操作申请",text[:180],t,kind=op,target=target,reason=text[:180],
+        title="屏幕操控申请" if op=="screen_task" else "手机操作申请"
+        store(s,"requests",row(title,text[:260],t,kind=op,target=target,reason=text[:260],
               status="pending",expires=t+2*HOUR),24)
     elif kind=="read":
         b=s["book"]
