@@ -1,0 +1,103 @@
+"""Qingyan personal server. Run a single process per data directory."""
+import base64, json, os, secrets, re, sys, threading, time
+from pathlib import Path
+from http import HTTPStatus
+from gateway import Gateway,encode
+from service import Service,Store
+from mind import Fault
+
+HERE=Path(__file__).resolve().parent
+STATIC={"index.html":"text/html","admin.css":"text/css","admin.js":"text/javascript"}
+MAX_BODY=8*1024*1024
+
+def credentials(config):
+    tokens={k:config.get(k.upper()+"_TOKEN","") for k in ("device","admin")}
+    if len(set(tokens.values()))!=2 or any(not re.fullmatch("[A-Za-z0-9._~-]{32,256}",v) for v in tokens.values()):
+        raise SystemExit("请设置两个不同的设备与管理令牌，或先运行 init.py。")
+    try: key=base64.b64decode(config.get("DATA_KEY",""),validate=True)
+    except ValueError: key=b""
+    if len(key)!=32: raise SystemExit("DATA_KEY 必须是 32 字节随机密钥的 Base64 编码。")
+    return tokens,key
+
+def application(service,tokens):
+    def app(env,start):
+        headers=[("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),
+                 ("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer"),
+                 ("Content-Security-Policy","default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")]
+        def response(code,data,mime="application/json"):
+            raw=data if isinstance(data,bytes) else encode(data)
+            start(str(code)+" "+HTTPStatus(code).phrase,headers+[("Content-Type",mime+"; charset=utf-8"),("Content-Length",str(len(raw)))])
+            return [raw]
+        try:
+            path=env.get("PATH_INFO","")
+            method=env["REQUEST_METHOD"]
+            if method=="GET":
+                if path in ("/","/admin"):
+                    headers.append(("Location","/admin/"))
+                    return response(302,b"")
+                if path=="/health": return response(200,{"ok":True})
+                leaf="index.html" if path=="/admin/" else path[len("/admin/"):]
+                if path.startswith("/admin/") and leaf in STATIC:
+                    return response(200,(HERE/"static"/leaf).read_bytes(),STATIC[leaf])
+            if path!="/api": raise Fault("未找到资源。",404)
+            if method!="POST": raise Fault("仅支持 POST。",405)
+            auth=env.get("HTTP_AUTHORIZATION","").encode("utf8")
+            role=next((k for k,v in tokens.items() if secrets.compare_digest(auth,("Bearer "+v).encode())),None)
+            if not role: raise Fault("令牌无效。",401)
+            if env.get("CONTENT_TYPE","").split(";")[0].strip().lower()!="application/json":
+                raise Fault("请使用 application/json。",415)
+            try: size=int(env.get("CONTENT_LENGTH","0"))
+            except ValueError: raise Fault("请求长度无效。")
+            if not 1<=size<=MAX_BODY: raise Fault("内容大小不合要求。",413)
+            try:
+                payload=json.loads(env["wsgi.input"].read(size).decode("utf8"))
+                encode(payload)
+            except (ValueError,TypeError,RecursionError): raise Fault("JSON 格式错误。")
+            return response(200,service.handle(payload,role))
+        except Fault as fault:
+            return response(fault.status,{"ok":False,"error":str(fault)})
+        except Exception:
+            print("处理未完成。请检查存储空间及服务配置。",file=sys.stderr)
+            return response(500,{"ok":False,"error":"服务暂时不可用，请稍后再试。"})
+    return app
+
+def config_for(folder):
+    path=folder/"private.json"
+    data=json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+    for k in ("DEVICE_TOKEN","ADMIN_TOKEN","DATA_KEY","MODEL_ENDPOINT","MODEL_ID","MODEL_KEY","MODEL_PROTOCOL",
+              "INPUT_CNY_PER_MILLION","OUTPUT_CNY_PER_MILLION","TAVILY_KEY","SEARCH_CNY_PER_CALL"):
+        if k in os.environ: data[k]=os.environ[k]
+    return data
+
+def main():
+    from waitress import serve
+    root=Path(os.environ.get("QINGYAN_DIR",HERE/"data"))
+    root.mkdir(parents=True,exist_ok=True,mode=0o700)
+    cfg=config_for(root)
+    tokens,key=credentials(cfg)
+    # Fail fast if another scheduler is already using this directory.
+    handle=(root/"single.lock").open("a+b")
+    try:
+        if os.name=="nt":
+            import msvcrt
+            handle.seek(0);msvcrt.locking(handle.fileno(),msvcrt.LK_NBLCK,1)
+        else:
+            import fcntl
+            fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    except OSError: raise SystemExit("此数据目录已有一个轻言服务。")
+    store=Store(root/"life.db",key)
+    engine=Service(store,Gateway(cfg))
+    def worker():
+        while True:
+            try: engine.tick()
+            except Exception: print("本次自动活动未完成，详情请查看管理台。",file=sys.stderr)
+            time.sleep(25)
+    threading.Thread(target=worker,name="schedule",daemon=True).start()
+    host=os.getenv("QINGYAN_BIND","127.0.0.1");port=int(os.getenv("QINGYAN_PORT","8787"))
+    print(f"Qingyan 2.0  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
+    serve(application(engine,tokens),host=host,port=port,threads=6,connection_limit=40,
+          channel_timeout=140,max_request_body_size=MAX_BODY,max_request_header_size=16384,
+          inbuf_overflow=MAX_BODY+1,expose_tracebacks=False,clear_untrusted_proxy_headers=True)
+
+if __name__=="__main__":
+    main()

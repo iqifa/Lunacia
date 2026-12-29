@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'">
+<title>轻言</title>
+<style>/* APP_CSS */</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <button id="choose" aria-label="选择模型服务">
+      <span class="logo" aria-hidden="true"><svg viewBox="0 0 40 40">
+        <path fill="#c2beff" d="M14 22l2 10 9-8L33 8Z"/><path fill="#948bf5" d="M16 32l3-10 5 4z"/>
+        <path fill="#fff" d="M6 17L32 7Q34 6 33.5 8.3L28 31Q27.6 33 26 31.8L18.6 24 29 12 14.4 21.2 6 19Q4.3 18 6 17"/>
+        <path fill="#ffe59e" d="M11 5q.4 3.7 4 4-3.6.4-4 4-.4-3.6-4-4 3.6-.3 4-4"/>
+      </svg></span>
+      <span class="titles"><span class="headrow"><b id="serviceName">轻言</b><i data-icon="down"></i></span><small id="modelName" hidden></small></span>
+    </button>
+    <button id="cloudEntry" aria-label="云端伙伴"><i data-icon="cloud"></i><span>云端伙伴</span></button>
+    <button class="icon" id="fresh" aria-label="新对话" hidden><i data-icon="new"></i></button>
+    <button class="icon" id="settings" aria-label="接口设置"><i data-icon="tune"></i></button>
+  </header>
+  <main id="stream">
+    <section id="empty">
+      <div class="intro">
+       <svg class="plane" viewBox="0 0 264 168" aria-hidden="true">
+        <defs>
+          <linearGradient id="wing" x1="0.15" y1="0" x2=".7" y2="1">
+            <stop stop-color="#B1B5FF"/><stop offset=".58" stop-color="#8172FC"/><stop offset="1" stop-color="#6550D8"/>
+          </linearGradient>
+          <linearGradient id="fold" x1=".9" y1="0" x2=".22" y2=".95"><stop stop-color="#675BE2"/><stop offset="1" stop-color="#4035A9"/></linearGradient>
+          <linearGradient id="top" x1=".2" y1="0" x2=".7" y2="1"><stop stop-color="#D9DEFF"/><stop offset="1" stop-color="#9996FF"/></linearGradient>
+          <linearGradient id="edge" x1="0" y1="0" x2="1" y2=".8"><stop stop-color="#7666F8"/><stop offset="1" stop-color="#A6C0FF"/></linearGradient>
+          <linearGradient id="cloudFill" x1="0" y1="0" x2=".25" y2="1"><stop stop-color="white"/><stop offset="1" stop-color="#E6E9FE"/></linearGradient>
+          <linearGradient id="sun" x1=".1" y1="0" x2=".7" y2="1"><stop stop-color="#FFCA7B"/><stop offset="1" stop-color="#FFEBC3"/></linearGradient>
+          <radialGradient id="shadow"><stop stop-color="#7163EB" stop-opacity=".23"/><stop offset="1" stop-color="#9B8DFF" stop-opacity="0"/></radialGradient>
+        </defs>
+        <ellipse cx="139" cy="145" rx="69" ry="9" fill="url(#shadow)"/>
+        <g class="clouds">
+          <circle cx="78" cy="48" r="17" fill="url(#sun)"/>
+          <path d="M31 68c0-7 5-12 13-12C46 38 75 36 79 56c8-2 15 4 15 12Z" fill="url(#cloudFill)"/>
+          <path d="M181 112c1-7 5-11 13-11 3-19 30-21 35 0 7-2 14 3 14 11Z" fill="url(#cloudFill)"/>
+        </g>
+        <path d="M14 124C59 162 100 111 71 105C40 99 61 155 126 101" stroke="#A19AF3" stroke-width="2.3" stroke-linecap="round" stroke-dasharray="4 7" fill="none"/>
+        <g class="craft">
+          <path d="M107 82l12 42q1 4 4 1l31-26 37-77Z" fill="url(#fold)"/>
+          <path d="M120 125l12-42 58-60-35 77-32 25q-2 2-3 0" fill="url(#top)"/>
+          <path d="M66 70L188 21q6-2 4 5l-28 99q-1 5-6 2l-31-35 54-58-73 51-42-10q-6-2 0-5Z" fill="url(#wing)"/>
+          <path d="M65 70L188 21q5-1 1 2L108 85 66 75q-6-2-1-5" fill="url(#edge)"/>
+          <path d="M67 70l121-49q4-1 1 2L108 85" stroke="#fff" stroke-opacity=".4" stroke-width="1.4" fill="none"/>
+          <path d="M127 92l53-57" stroke="#e7eaff" stroke-width="1.8"/>
+        </g>
+        <path d="M215 48q1 11 11 12-10 1-11 12-1-11-11-12 10-1 11-12" fill="#FFB253"/>
+        <path d="M120 12q1 7 7.5 8-6.5 1-7.5 8-1-7-7.5-8 6.5-1 7.5-8" fill="#9E95FF"/>
+        <circle cx="225" cy="35" r="2.5" fill="#AAA4FF"/><circle cx="47" cy="86" r="3" fill="#F3B264"/>
+       </svg>
+       <h1 id="hello">你好，想聊点什么？</h1>
+       <p id="introText">连接一个模型，开始你的第一段对话</p>
+       <button class="primary" id="connect">选择模型服务<i data-icon="right"></i></button>
+      </div>
+    </section>
+    <div id="chat" role="log" aria-label="聊天记录"></div>
+  </main>
+  <footer>
+    <button id="jump" class="icon" aria-label="回到底部" hidden><i data-icon="bottom"></i></button>
+    <div id="compose">
+      <textarea id="prompt" aria-label="输入消息" placeholder="输入消息…" maxlength="16000" rows="1" autocapitalize="off" autocomplete="off"></textarea>
+      <button id="send" aria-label="发送" disabled><i data-icon="send"></i></button>
+    </div>
+    <div class="notice"><i data-icon="lock"></i><span id="privacy">密钥和对话仅在本机加密保存</span></div>
+  </footer>
+</div>
+<div id="cloud" hidden>
+  <header>
+    <button id="cloudBack" class="icon" aria-label="返回本地聊天"><i data-icon="back"></i></button>
+    <span class="logo"><i data-icon="cloud"></i></span>
+    <div class="titles"><h2 id="cloudName">云端伙伴</h2><small id="cloudState">连接自己的服务器</small></div>
+    <button id="cloudRefresh" class="icon" aria-label="刷新云端消息" hidden><i data-icon="retry"></i></button>
+    <button id="cloudSettings" class="icon" aria-label="云端连接设置" hidden><i data-icon="tune"></i></button>
+  </header>
+  <main id="cloudSetup">
+    <section>
+      <div id="cloudWelcome">
+        <svg viewBox="0 0 240 134" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x1="0" x2=".65" y1="0" y2="1"><stop stop-color="#c4c4ff"/><stop offset=".58" stop-color="#8b7bfa"/><stop offset="1" stop-color="#6c55de"/></linearGradient>
+            <linearGradient id="skySun" x1="0" x2=".75" y1="0" y2="1"><stop stop-color="#ffe79f"/><stop offset="1" stop-color="#ffb34f"/></linearGradient>
+          </defs>
+          <circle cx="154" cy="44" r="30" fill="url(#skySun)"/>
+          <g fill="#9b91fa" opacity=".23"><ellipse cx="120" cy="118" rx="60" ry="4"/><circle cx="32" cy="63" r="3"/><circle cx="185" cy="12" r="2.5"/></g>
+          <path d="M76 104a26 26 0 0 1-1-52c10-49 82-46 85 6a23 23 0 1 1 2 46Z" fill="url(#sky)"/>
+          <path d="M82 49a37 37 0 0 1 35-24" stroke="white" stroke-width="4" opacity=".56" stroke-linecap="round" fill="none"/>
+          <path d="M96 64v6m43-6v6m-30 5q8 10 17 0" fill="none" stroke="white" stroke-width="5" stroke-linecap="round"/>
+          <path d="M84 77h8m51 0h8" stroke="#ffb6c7" opacity=".85" stroke-width="5" stroke-linecap="round"/>
+          <path d="M53 14q1 10 10 11-9 1-10 11-1-10-10-11 9-1 10-11M202 77q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10" fill="#ffb550"/>
+          <path d="M36 92q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8M206 33q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9" fill="#aca5f8"/>
+        </svg>
+        <h1>认识你的云端伙伴</h1>
+        <p>聊天、读书、分享近况。伙伴的记忆留在你的服务器，与本地对话分开。</p>
+      </div>
+      <div id="cloudReminders" hidden>
+        <label class="switch-row"><span>主动消息和授权申请提醒<small>约每 15 分钟检查一次，免打扰时段或系统限制可能延后。通知不含正文。</small></span><input id="cloudNotify" type="checkbox" role="switch"></label>
+      </div>
+      <label for="cloudOrigin">服务器地址</label>
+      <input id="cloudOrigin" type="url" inputmode="url" placeholder="https://chat.example.com" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="300">
+      <p>填写已部署轻言伙伴服务的 HTTPS 域名。云端消息和上传的书籍会发送到这个地址。</p>
+      <label for="cloudToken">设备令牌</label>
+      <div class="password">
+        <input type="password" id="cloudToken" placeholder="粘贴设备专用令牌" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="4096">
+        <button id="cloudPeek" class="icon" aria-label="显示令牌"><i data-icon="eye"></i></button>
+      </div>
+      <p>令牌在本机加密保存。请勿填写管理令牌或模型 API Key。</p>
+      <div id="cloudSetupError" class="err" role="alert" hidden></div>
+      <button class="primary" id="cloudConnect">保存并连接</button>
+      <button id="cloudDisconnect" hidden>断开并移除本机令牌</button>
+    </section>
+  </main>
+  <nav id="cloudTabs" aria-label="云端伙伴" hidden>
+    <button data-tab="Talk" id="cloudTalkTab" aria-pressed="true">对话</button>
+    <button data-tab="Activity" id="cloudActivityTab">动态</button>
+    <button data-tab="Diary" id="cloudDiaryTab">日记</button>
+    <button data-tab="Access" id="cloudAccessTab">授权<small id="cloudCount" hidden></small></button>
+  </nav>
+  <div id="cloudBanner" role="status" hidden></div>
+  <main id="cloudTalk" hidden>
+    <div id="cloudMessages" role="log" aria-label="云端聊天记录"></div>
+    <div id="cloudPending" hidden></div>
+  </main>
+  <main id="cloudActivity" class="cloud-page" hidden>
+    <section class="cloud-book">
+      <div class="cloud-row">
+        <i data-icon="book"></i>
+        <div><h3 id="cloudBookName">一起读书</h3><small id="cloudProgress">支持 TXT、MD 和 EPUB</small></div>
+        <button class="link" id="cloudBook">上传书籍</button>
+      </div>
+      <div id="cloudBookInfo" hidden>
+        <progress id="cloudRead" value="0" max="100" aria-label="阅读进度"></progress>
+        <button id="cloudRemove" class="link">移除书籍</button>
+      </div>
+    </section>
+    <h3>近期动态</h3>
+    <p id="cloudNext"></p>
+    <div id="cloudTimeline"></div>
+  </main>
+  <main id="cloudDiary" class="cloud-page" hidden>
+    <h3>伙伴日记</h3>
+    <p>你可以请求阅读一篇日记。伙伴愿意分享时，正文才会显示在这里。</p>
+    <div id="cloudEntries"></div>
+  </main>
+  <main id="cloudAccess" class="cloud-page" hidden>
+    <h3>手机操作请求</h3>
+    <p>允许后只会打开一次目标。你可以拒绝请求，或撤销尚未执行的授权。</p>
+    <div id="cloudRequests"></div>
+  </main>
+  <footer id="cloudFooter" hidden>
+    <button id="cloudJump" class="icon" aria-label="回到底部" hidden><i data-icon="bottom"></i></button>
+    <div id="cloudCompose">
+      <textarea id="cloudPrompt" aria-label="发给云端伙伴" placeholder="发消息给伙伴…" maxlength="4000" rows="1" autocapitalize="off" autocomplete="off"></textarea>
+      <button id="cloudSend" aria-label="发送云端消息" disabled><i data-icon="send"></i></button>
+    </div>
+    <div class="notice"><i data-icon="cloud"></i><span id="cloudPrivacy"></span></div>
+  </footer>
+</div>
+<div class="shade" id="shade" hidden>
+  <section id="sheet" role="dialog" aria-modal="true" aria-labelledby="heading">
+    <div class="handle"></div>
+    <div class="bar">
+      <button class="icon" id="previous" aria-label="返回"><i data-icon="back"></i></button>
+      <h2 id="heading">选择模型服务</h2>
+      <button class="icon" id="close" aria-label="关闭"><i data-icon="close"></i></button>
+    </div>
+    <div id="scroll">
+      <div id="list"></div>
+      <div id="edit" hidden>
+        <div id="customURL" hidden>
+          <label for="endpoint">完整接口地址</label>
+          <input id="endpoint" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://示例域名/v1/chat/completions" maxlength="1024">
+          <p>仅支持兼容 OpenAI Chat Completions 的 HTTPS 地址。请确认你信任该服务。</p>
+        </div>
+        <label for="secret">API Key</label>
+        <div class="password">
+          <input id="secret" type="password" autocomplete="off" placeholder="粘贴服务商提供的密钥" autocapitalize="off" spellcheck="false" maxlength="4096">
+          <button class="icon" id="peek" aria-label="显示密钥"><i data-icon="eye"></i></button>
+        </div>
+        <p id="destination"></p>
+        <div class="labelrow"><label for="model">模型 ID</label><button id="resetModel" class="link">恢复默认</button></div>
+        <input id="model" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="180" placeholder="输入服务商提供的模型 ID">
+        <p id="modelHint">可以改为此密钥有权限使用的其他模型。</p>
+        <p id="editError" role="alert" hidden></p>
+        <button class="primary" id="save">保存并使用</button>
+        <button class="danger" id="forget">移除服务</button>
+      </div>
+    </div>
+  </section>
+</div>
+<div class="shade" id="question" hidden>
+  <section class="dialog" role="alertdialog" aria-modal="true" aria-labelledby="qTitle" aria-describedby="qText">
+    <h2 id="qTitle"></h2><p id="qText"></p>
+    <div><button id="no">取消</button><button id="yes"></button></div>
+  </section>
+</div>
+<div id="toast" role="status" hidden></div>
+<script>/* APP_JS */</script>
+</body>
+</html>

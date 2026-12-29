@@ -1,0 +1,214 @@
+"""Deterministic state transitions. No external calls and no model-selected privilege changes."""
+from datetime import datetime, timedelta, timezone
+import hashlib, math, os, re, secrets, time
+
+ZONE = timezone(timedelta(hours=float(os.getenv("UTC_OFFSET", "8"))))
+HOUR = 3600_000
+DAY = 24 * HOUR
+LABELS = dict(curiosity="好奇",knowledge="求知",social="社交",creation="创作",achievement="成就",
+              beauty="审美",reflection="自省",bond="关系",autonomy="自主",rest="休息")
+INITIAL = dict(zip(LABELS, (61,55,36,42,46,30,39,37,55,26)))
+# During free time each drive tends toward a baseline at a different rate.
+TARGET = dict(zip(LABELS, (95,86,73,83,81,75,78,71,72,17)))
+HALF = dict(zip(LABELS, (5,9,12,16,16,24,12,24,16,4)))
+EFFECTS = {
+    "chat":{"social":-18,"bond":-12,"curiosity":4,"reflection":4,"rest":2},
+    "read":{"knowledge":-24,"curiosity":8,"beauty":-5,"reflection":7,"rest":9},
+    "web":{"knowledge":-12,"curiosity":-20,"achievement":-7,"rest":9},
+    "create":{"creation":-28,"beauty":-19,"achievement":-12,"autonomy":-8,"rest":10},
+    "associate":{"curiosity":5,"reflection":-19,"autonomy":-14,"rest":4},
+    "goal":{"achievement":-22,"curiosity":4,"autonomy":-12,"rest":7},
+    "contact":{"social":-24,"bond":-14,"rest":3},
+    "phone":{"autonomy":-15,"rest":3},
+    "journal":{"reflection":-28,"rest":5},
+    "dream":{"reflection":-6,"rest":-19},
+    "compress":{"reflection":-15,"rest":4},
+    "rest":{"rest":-28},
+}
+SETTINGS = {**dict.fromkeys(("name","gender","age","personality","style","values","interests","goals","relationship","background"),""),
+    "auto":False,"paused":False,"web":False,"read":False,"contact":False,"phone":False,
+    "dream":True,"remember":True,"quietStart":23,"quietEnd":8,"minGap":30,"maxGap":120,
+    "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60}
+RANGES = {"quietStart":(0,23),"quietEnd":(0,23),"minGap":(10,240),"maxGap":(10,720),
+          "dailyCalls":(1,200),"dailyMessages":(0,10),"monthly":(1,10000),"baseCost":(0,10000)}
+GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests")
+CATEGORIES = ("user","self","shared","world","episode")
+NAMES = dict(read="继续阅读", web="查阅资料",create="自由创作",goal="推进愿望",associate="随机联想",journal="写日记",
+             dream="梦境",rest="休息",contact="主动问候",phone="申请手机操作",compress="整理记忆",chat="聊天")
+class Fault(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status=status
+
+def now():
+    return int(time.time()*1000)
+
+def date(t):
+    return datetime.fromtimestamp(t/1000,ZONE)
+
+def clean(x,limit=500):
+    if not isinstance(x,str):
+        return ""
+    return x.encode("utf8","replace").decode().replace("\0","").strip()[:limit]
+
+def row(title,text,t,**kw):
+    return dict(id=secrets.token_hex(8),title=clean(title,100),text=clean(text,6000),at=t,**kw)
+
+def initial(t):
+    s={k:[] for k in GROUPS}
+    s.update(settings=SETTINGS.copy(),drives=INITIAL.copy(),updated=t,usage={},activity="等待交流",next=0,
+             book=None,last={},pending=[],nonces=[],affect={"joy":0.0,"energy":0.0},errors=0)
+    rollover(s,t)
+    return s
+
+def rollover(s,t):
+    today=date(t).date().isoformat()
+    u=s["usage"]
+    if u.get("month")!=today[:7]:
+        u.update(month=today[:7],cost=0.0)
+    if u.get("day")!=today:
+        u.update(day=today,todayCalls=0,todayMessages=0)
+
+def quiet(p,t):
+    h=date(t).hour
+    a,b=p["quietStart"],p["quietEnd"]
+    return (a<=h<b) if a<=b else (h>=a or h<b)
+
+def bound(v):
+    return min(100,max(0,v))
+
+def decay(s,t):
+    """Use elapsed wall time, not the number of times the UI happened to poll."""
+    dt=min(24*90,max(0,(t-s["updated"])/HOUR))
+    if not dt: return
+    for k,v in s["drives"].items():
+        baseline=bound(TARGET[k]+s.get("inclination",{}).get(k,0))
+        s["drives"][k]=baseline+(v-baseline)*2**(-dt/HALF[k])
+    for k in s["affect"]:
+        s["affect"][k]*=2**(-dt/5)
+    s["updated"]=t
+
+def mood(s):
+    d=s["drives"]
+    if d["rest"]>=72: return "有些疲惫"
+    if s["affect"]["joy"]<-0.32: return "若有所思"
+    if s["affect"]["joy"]>0.40: return "愉快"
+    if s["affect"]["energy"]>0.40: return "兴致勃勃"
+    if d["curiosity"]>78: return "好奇"
+    if d["reflection"]>69: return "沉思"
+    return "平静"
+
+def apply_event(s,kind,t,reaction=None):
+    decay(s,t)
+    before=s["drives"].copy()
+    for k,v in EFFECTS[kind].items():
+        s["drives"][k]=bound(s["drives"][k]+v)
+    # A model labels perceived novelty and tone. It cannot set the drive vector or a budget.
+    r=reaction if isinstance(reaction,dict) else {}
+    if r.get("novel") is True and kind!="dream":
+        s["drives"]["curiosity"]=bound(s["drives"]["curiosity"]+4)
+        s["affect"]["energy"]=min(1,s["affect"]["energy"]+.12)
+    focus={"read":"knowledge","web":"curiosity","create":"creation","goal":"achievement","associate":"reflection"}.get(kind)
+    if focus and r.get("tone") in ("positive","negative") and t-s["last"].get("learn_"+focus,0)>=DAY:
+        traits=s.setdefault("inclination",{})
+        traits[focus]=max(-6,min(6,traits.get(focus,0)+(.5 if r["tone"]=="positive" else -.5)))
+        s["last"]["learn_"+focus]=t
+    sentiment=r.get("tone")
+    s["affect"]["joy"]=max(-1,min(1,s["affect"]["joy"]+(.13 if sentiment=="positive" else -.1 if sentiment=="negative" else 0)))
+    s["last"][kind]=t
+    log=s.setdefault("driveLog",[])
+    changes={k:[round(v,1),round(s["drives"][k],1)] for k,v in before.items() if abs(v-s["drives"][k])>=.05}
+    log.insert(0,dict(at=t,label=NAMES[kind],changes=changes))
+    del log[20:]
+
+def schedule(s,t,rng):
+    p=s["settings"]
+    if p["paused"] or not p["auto"]:
+        s["next"]=0
+        return
+    d=s["drives"]
+    energy=(max(v for k,v in d.items() if k!="rest")-d["rest"]*.7)/100
+    lo,hi=p["minGap"],p["maxGap"]
+    gap=rng.triangular(lo,hi,lo+(hi-lo)*max(.1,min(.92,1-energy)))
+    if quiet(p,t): gap=max(gap,100)
+    s["next"]=int(t+gap*60000)
+
+def alive_requests(s,t):
+    for r in s["requests"]:
+        if r["status"] in ("pending","approved") and r["expires"]<=t:
+            r["status"]="expired"
+
+def revoke(s):
+    for r in s["requests"]:
+        if r["status"] in ("pending","approved"):
+            r["status"]="revoked"
+
+def options(s,t,rng,can_search):
+    """Return ranked permitted choices, or a single mandatory housekeeping action."""
+    p=s["settings"]; d=s["drives"]; last=s["last"]
+    age=lambda k:(t-last.get(k,0))/HOUR
+    newday=lambda k:date(last.get(k,0)).date()!=date(t).date()
+    asleep=quiet(p,t)
+    if p["remember"] and len(s["pending"])>=6:
+        return ["compress"]
+    if asleep:
+        if p["dream"] and age("dream")>=19 and (s["memories"] or s["activities"] or s["thoughts"]):
+            return ["dream"]
+        if newday("journal") and age("journal")>18 and (s["messages"] or s["activities"]):
+            return ["journal"]
+        return ["rest"]
+    if d["rest"]>=80: return ["rest"]
+    if date(t).hour>=20 and newday("journal") and age("journal")>=18:
+        return ["journal"]
+    if p["dream"] and 3<=date(t).hour<7 and age("dream")>=19 and s["memories"]:
+        return ["dream"]
+    weight={"create":.68*d["creation"]+.32*d["beauty"],
+            "goal":.7*d["achievement"]+.3*d["autonomy"]+(8 if s["thoughts"] else 0),
+            "associate":.55*d["reflection"]+.45*d["curiosity"],
+            "rest":d["rest"]}
+    b=s["book"]
+    if p["read"] and b and b["progress"]<100:
+        weight["read"]=d["knowledge"]+12
+    if can_search and p["web"] and p["interests"].strip() and age("web")>=3:
+        weight["web"]=d["curiosity"]+2
+    if p["contact"] and s["usage"]["todayMessages"]<p["dailyMessages"] and age("contact")>=5 and age("chat")>=.7:
+        weight["contact"]=.68*d["social"]+.32*d["bond"]+10
+    if p["phone"] and age("phone")>=8 and not any(r["status"] in ("pending","approved") for r in s["requests"]):
+        weight["phone"]=.7*d["autonomy"]+.3*d["achievement"]
+    scores={k:v+rng.uniform(-9,9)-max(0,22-age(k)*5) for k,v in weight.items()}
+    ordered=sorted(scores,key=scores.get,reverse=True)
+    return ordered[:4]
+
+def terms(text):
+    text=clean(text,1800).lower()
+    items=re.findall(r'[a-z0-9_]{2,}|[\u3400-\u9fff]{2,}',text)
+    return {w[i:i+2] for w in items if ord(w[0])>255 for i in range(len(w)-1)} | {w for w in items if ord(w[0])<256}
+
+def remember(s,category,text,t,importance=65,source=None):
+    text=clean(text,420)
+    if not text or category not in CATEGORIES: return
+    match=next((m for m in s["memories"] if m["text"]==text and m["category"]==category),None)
+    if match:
+        if importance>=95: match.update(source=[],importance=importance,at=t)
+        return
+    m=row({"user":"关于你","self":"关于自己","shared":"共同经历","world":"知识","episode":"经历"}[category],
+          text,t,category=category,importance=importance,source=source or [])
+    s["memories"].insert(0,m)
+    if len(s["memories"])>800:
+        pool=[x for x in s["memories"] if x["importance"]<95]
+        if pool: s["memories"].remove(min(pool,key=lambda x:strength(x,t)))
+        else: s["memories"].pop()
+
+def strength(m,t):
+    days=max(0,t-m["at"])/DAY
+    return m["importance"]/100*2**(-days/(4+240*(m["importance"]/100)**3))
+
+def recall(s,text,t,limit=7):
+    q=terms(text)
+    def rank(m):
+        k=terms(m["text"])
+        relevance=len(q&k)/math.sqrt(max(1,len(q)*len(k)))
+        personal=.18 if m["category"] in ("self","user","shared") else 0
+        return 5*relevance+.6*strength(m,t)+personal
+    ordered=sorted(s["memories"],key=rank,reverse=True)
+    return [m["category"]+" · "+m["text"] for m in ordered[:limit]]

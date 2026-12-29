@@ -1,0 +1,445 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none'">
+<title>轻言 · 动机实验室</title><style>:root {
+  --ink: #22253a;
+  --minor: #696f86;
+  --faint: #85899c;
+  --background: #f6f7fc;
+  --line: #e5e7f0;
+  --accent: #6152da;
+  --soft: #efedff;
+  --danger: #bb4053;
+  --safe: #18745c;
+  --shadow: 0 3px 10px #29265804, 0 1px 2px #29265804;
+  font: 14px/1.6 system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--background);
+  -webkit-text-size-adjust: 100%;
+  font-variant-numeric: tabular-nums;
+}
+* {box-sizing: border-box; -webkit-tap-highlight-color: transparent}
+[hidden] {display: none !important}
+body, h1, h2, h3, p, figure, dl, dd {margin: 0}
+body {min-width: 280px}
+button, input, textarea, select {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  border: 0;
+  border-radius: 10px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  transition: color .14s, background .14s, box-shadow .14s;
+  touch-action: manipulation;
+  font-weight: 550;
+  line-height: 1.4;
+}
+button:disabled {opacity: .55; cursor: default}
+button:enabled:active {transform: translateY(1px)}
+:focus-visible {outline: 3px solid #918afa; outline-offset: 3px}
+h1 {font-size: 27px; line-height: 1.35; letter-spacing: .015em}
+h1:focus {outline: 0}
+h2 {font-size: 17px; line-height: 1.5}
+h3 {font-size: 15px}
+small {font-size: 12px}
+.muted, small, #subtitle {color: var(--minor); font-weight: 400}
+.symbols {position: absolute}
+.icon {width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none}
+.icon-only, .plain {min-height: 38px; color: var(--minor)}
+.icon-only {min-width: 38px}
+.plain {font-size: 13px; color: var(--accent); white-space: nowrap; gap: 3px}
+.plain .icon {width: 16px; height: 16px}
+.btn, .primary {min-height: 42px; padding: 9px 16px; background: white; border: 1px solid #dcdfeb; box-shadow: var(--shadow)}
+.primary {border: 1px solid transparent; color: white; background: var(--accent); box-shadow: 0 3px 8px #6254e625}
+.danger {color: var(--danger); background: #fff4f5; border-color: #f8dadd}
+.brand {display: flex; align-items: center; gap: 10px; font-size: 21px; font-weight: 700; letter-spacing: .04em; white-space: nowrap}
+.brand svg {width: 35px; height: 35px; border-radius: 12px; background: linear-gradient(145deg,#8477fc,#5e50e0); box-shadow: 0 4px 10px #6360d82b}
+.brand span {font-size: 14px; letter-spacing: 0; color: var(--minor); font-weight: 500; padding-left: 10px; border-left: 1px solid var(--line); line-height: 1.15}
+label {display: block; font-weight: 550}
+input:not([type=range],[type=checkbox]), textarea, select {
+  display: block;
+  width: 100%;
+  border: 1px solid #dcdfe9;
+  background: white;
+  line-height: 1.55;
+  padding: 10px 12px;
+  min-height: 44px;
+  font-weight: 400;
+}
+textarea {resize: vertical; min-height: 84px}
+input::placeholder, textarea::placeholder {color: var(--faint)}
+input:not([type=range],[type=checkbox]):focus, textarea:focus, select:focus {
+  outline: 0;
+  border-color: #897df2;
+  box-shadow: 0 0 0 3px #f0edff;
+}
+#login {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: radial-gradient(ellipse at 50% 39%,#e9e6ff,transparent 68%);
+}
+.signin {
+  width: min(100%, 842px);
+  background: white;
+  border-radius: 26px;
+  display: grid;
+  grid-template-columns: 45% minmax(0,1fr);
+  box-shadow: 0 24px 68px #3f348816, 0 4px 14px #3f348809;
+  overflow: hidden;
+}
+.sky {position: relative}
+.sky svg {position: absolute; inset: 0; width: 100%; height: 100%}
+.access {padding: 55px 54px; align-self: center}
+.access h1 {margin: 42px 0 8px}
+#auth {margin: 26px 0 20px}
+.secret {position: relative; margin-top: 8px}
+#token {height: 48px; padding-right: 44px; font-size: 16px}
+#peek {position: absolute; top: 5px; right: 5px}
+#enter {width: 100%; margin-top: 22px; min-height: 48px; font-size: 15px}
+#local {display: flex; align-items: center; gap: 6px}
+#local .icon {width: 15px; height: 15px}
+#auth-error {color: var(--danger); font-size: 13px; margin-top: 9px}
+aside {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  background: white;
+  border-right: 1px solid var(--line);
+  inset: 0 auto 0 0;
+  width: 212px;
+  padding: 32px 17px 20px;
+  z-index: 4;
+}
+aside .brand {padding-left: 10px}
+nav {display: grid; gap: 7px; margin-top: 49px}
+nav button {font-size: 14px; gap: 13px; padding: 14px 17px; color: #62687c; justify-content: flex-start}
+nav button[aria-current] {color: var(--accent); background: var(--soft); font-weight: 650}
+.account {display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding: 14px 8px 0; margin-top: auto}
+.account span {margin-right: auto}
+.account .icon:first-child {color: var(--minor)}
+#workspace {margin-left: 212px; padding: 38px clamp(20px,3.6vw,64px) 56px}
+#workspace > * {max-width: 1240px; margin-inline: auto}
+header, .tools, .row, .card-title, .strap, .switch, .record, .actions, .modal-actions {display: flex; align-items: center; gap: 12px}
+header, .row, .card-title, .switch, .actions, .record {justify-content: space-between}
+header {position: sticky; top: 0; z-index: 3; background: var(--background); padding-block: 12px; margin: -12px 0 14px}
+#subtitle {font-size: 13px; margin-top: 5px}
+.tools, .strap {gap: 9px}
+.tools {flex-shrink: 0}
+#refresh {width: 42px; padding: 0}
+.waiting #refresh svg {animation: rotate 1.2s linear infinite}
+@keyframes rotate {to {transform: rotate(360deg)}}
+#warning, .notice {border-radius: 13px; padding: 12px 16px; color: #895422; background: #fff4dc; margin-bottom: 17px}
+.notice {font-size: 13px; margin: 18px 0 0}
+#page, .stack {display: grid; gap: 18px; grid-template-columns: minmax(0,1fr)}
+.grid {display: grid; gap: 18px; grid-template-columns: repeat(2,minmax(0,1fr))}
+.home-grid {grid-template-columns: minmax(0,1.32fr) minmax(0,1fr)}
+.card {padding: 22px 24px; border-radius: 18px; background: white; border: 1px solid var(--line); box-shadow: var(--shadow); min-width: 0}
+.card-title {min-height: 32px; margin-bottom: 14px}
+.card-title > .plain {margin-block: -5px}
+.card > .muted, .blurb {font-size: 13px; margin: -4px 0 16px}
+.card > .muted:last-child {margin-bottom: 0}
+.summary {display: grid; grid-template-columns: minmax(0,1.65fr) minmax(0,1fr) minmax(0,1fr); align-items: center; padding-block: 23px; background: linear-gradient(105deg,#efedff,#fff 60%); border-color: #dfdef4}
+.summary > div {padding-inline: 9%; min-width: 0}
+.summary .strap strong {white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
+.controls p {overflow-wrap: anywhere}
+#halt {white-space: nowrap}
+.summary > div:first-child {padding-left: 2%}
+.summary > div + div {border-left: 1px solid var(--line)}
+.summary h2 {margin: 6px 0 3px; font-size: 23px; overflow-wrap: anywhere}
+.summary p {font-size: 13px; color: var(--minor); overflow: hidden; text-overflow: ellipsis; white-space: nowrap}
+.summary small {display: flex; align-items: center; gap: 6px; font-size: 13px}
+.summary small .icon {width: 16px; height: 16px}
+.badge {font-size: 12px; font-weight: 550; background: #eef0f7; color: #565f76; white-space: nowrap; padding: 4px 9px; border-radius: 8px}
+.badge.good {background: #e4f7ed; color: var(--safe)}
+.badge.warn {background: #fff0e3; color: #935418}
+.badge.violet {background: var(--soft); color: var(--accent)}
+.radar {width: min(100%,390px); display: block; margin: -8px auto; height: auto; overflow: visible}
+.radar .ring {fill: #f7f6ff55; stroke: #dcdcf1}
+.radar .ray {stroke: #e5e4f2; stroke-dasharray: 3 4}
+.radar .shape {fill: #7566ef38; stroke: #7264e8; stroke-linejoin: round; stroke-width: 2}
+.radar circle {fill: #6c5de5; stroke: white; stroke-width: 1.5}
+.radar text {font: 13px system-ui, "Microsoft YaHei", sans-serif; fill: #4d536c}
+.radar tspan {font-weight: 650; fill: var(--accent)}
+.budget {display: flex; flex-direction: column}
+.bill {margin: auto 0; padding: 10px 0}
+.bill > .row b {font-size: 29px; font-weight: 650}
+.bill .meter b {font-size: 16px; font-weight: 600}
+.bill > .row {justify-content: flex-start; gap: 9px}
+.bill .row {align-items: baseline; flex-wrap: wrap; row-gap: 0}
+.meter {margin-top: 11px}
+.meter + .meter {margin-top: 20px}
+.meter span {color: var(--minor); font-size: 13px}
+progress {width: 100%; height: 7px; appearance: none; border: none; display: block; margin-top: 8px; border-radius: 8px; overflow: hidden; color: var(--accent)}
+progress::-webkit-progress-bar {background: #eeeef6}
+progress::-webkit-progress-value {border-radius: 8px; background: #8375ef}
+progress::-moz-progress-bar {border-radius: 8px; background: #8375ef}
+.meter.teal progress::-webkit-progress-value {background: #4cb7ac}
+.meter.gold progress::-webkit-progress-value {background: #e5ad5c}
+.meter.warn progress::-webkit-progress-value {background: #c94355}
+.budget small {display: block; margin-top: 20px; font-size: 12px}
+.record {
+  width: 100%;
+  text-align: left;
+  border-radius: 0;
+  padding: 16px 0;
+  font-weight: 400;
+}
+.record + .record {border-top: 1px solid var(--line)}
+.record:last-child {padding-bottom: 4px}
+.record .info, .record .info > * {overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0}
+.record .info {flex: 1}
+.info strong {display: block; font-size: 14px; font-weight: 600}
+.info p {color: var(--minor); font-size: 13px; margin-top: 5px}
+.record time {color: var(--minor); flex: none; font-size: 12px}
+.record .icon {width: 16px; color: var(--faint)}
+.empty {display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--minor); gap: 10px; min-height: 135px}
+.empty .icon {width: 28px; height: 28px; color: #a59ee2}
+.tabs {display: flex; padding: 4px; background: #eaeaf4; width: fit-content; gap: 4px; border-radius: 12px}
+.tabs button {padding: 8px 19px; color: var(--minor)}
+.tabs button[aria-current] {background: white; color: var(--accent); box-shadow: var(--shadow)}
+.fields, .sliders {display: grid; gap: 18px; grid-template-columns: repeat(2,minmax(0,1fr))}
+.fields {align-items: start}
+.fields .full {grid-column: 1/-1}
+.fields label small, .switch small, .caption {display: block; font-size: 12px; font-weight: 400; margin-top: 5px; line-height: 1.65}
+.fields label :is(input,textarea,select), #modal label :is(input,textarea,select) {margin-top: 7px}
+.sliders {gap: 22px 40px; padding-block: 10px}
+.sliders output {font-size: 16px; color: var(--accent); font-weight: 650}
+input[type=range] {width: 100%; display: block; accent-color: var(--accent); height: 30px; cursor: pointer}
+.switch {padding: 15px 0}
+.switch + .switch {border-top: 1px solid var(--line)}
+.switch:first-of-type {padding-top: 5px}
+.switch input {appearance: none; width: 44px; height: 26px; border-radius: 24px; background: #b6bbce; flex: none; padding: 3px; cursor: pointer}
+.switch input::before {content: ""; display: block; width: 20px; height: 20px; border-radius: 50%; background: white; box-shadow: 0 1px 3px #19215929; transition: transform .18s}
+.switch input:checked {background: var(--accent)}
+.switch input:checked::before {transform: translateX(18px)}
+.switch input:disabled {opacity: .6; cursor: default}
+.actions {position: sticky; bottom: 12px; z-index: 2; padding: 12px 18px; background: white; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 4px 16px #3137650c}
+.actions small {margin-right: auto}
+.filters {display: grid; grid-template-columns: minmax(140px,190px) minmax(0,1fr) auto; gap: 10px; align-items: center}
+.filters .btn {min-height: 44px}
+.pagination {display: flex; justify-content: center; margin-top: 20px; align-items: center; gap: 16px}
+.warn-card {border-color: #f4dce0}
+.warn-card h2 {color: var(--danger)}
+.controls p {margin: 9px 0 16px; font-size: 13px; color: var(--minor)}
+.controls {display: flex; flex-direction: column}
+.controls .btn {margin-top: auto; align-self: flex-start}
+#toast {position: fixed; left: 50%; transform: translateX(-50%); bottom: 32px; min-width: 160px; max-width: min(510px,88vw); padding: 13px 20px; width: max-content; color: white; background: #292c44; border-radius: 12px; box-shadow: 0 5px 20px #19184422; z-index: 10; text-align: center; pointer-events: none; overflow-wrap: anywhere}
+dialog {border: 0; border-radius: 19px; box-shadow: 0 25px 60px #25243e27; width: min(540px,94vw); max-height: 84vh; padding: 23px 25px; color: var(--ink)}
+dialog::backdrop {background: #1e204560; backdrop-filter: blur(3px)}
+dialog .row h2 {word-break: break-word}
+#modal-body {margin-top: 13px; max-height: 55vh; overflow-y: auto; word-break: break-word; overscroll-behavior: contain}
+#modal-body > * + * {margin-top: 14px}
+#modal-body .detail {white-space: pre-wrap; font-size: 15px; line-height: 1.85; overflow-wrap: anywhere}
+.modal-actions {justify-content: flex-end; padding-top: 20px}
+@media (hover:hover) {
+  nav button:enabled:hover, .icon-only:enabled:hover, .btn:enabled:not(.primary,.danger):hover {color: var(--accent); background: #f4f2ff}
+  .primary:enabled:hover {background: #5343cf}
+  .danger:enabled:hover {background: #ffe7ea}
+  .plain:enabled:hover, .record:enabled:hover strong {color: #4736c1}
+}
+@media (max-width:1080px) {
+  aside {width: 181px; padding-inline: 12px}
+  #workspace {margin-left: 181px; padding-inline: 22px}
+  .card {padding: 19px}
+  .summary > div {padding-inline: 7%}
+  .summary h2 {font-size: 20px}
+  .home-grid {grid-template-columns: 1.1fr 1fr}
+}
+@media (max-width:880px) {
+  aside {inset: 0 0 auto; width: 100%; border: none; border-bottom: 1px solid var(--line); flex-direction: row; align-items: center; height: 62px; padding: 0 19px}
+  aside .brand {padding: 0; font-size: 18px}
+  aside .brand svg {width: 31px; height: 31px; border-radius: 10px}
+  nav {display: flex; position: fixed; inset: auto 0 0; padding: 7px 6px max(7px,env(safe-area-inset-bottom)); margin: 0; background: white; border-top: 1px solid var(--line); gap: 4px}
+  nav button {padding: 7px 0; flex: 1; flex-direction: column; align-items: center; font-size: 12px; gap: 4px}
+  .account {padding: 0; margin: 0 0 0 auto; border: 0; font-size: 13px}
+  .account > :not(button) {display: none}
+  .account .plain {gap: 6px}
+  #workspace {margin: 0; padding: 86px 18px calc(100px + env(safe-area-inset-bottom))}
+  header {top: 62px}
+  .actions {bottom: calc(82px + env(safe-area-inset-bottom)); padding: 10px 13px}
+  #toast {bottom: calc(96px + env(safe-area-inset-bottom))}
+  .access {padding-inline: 35px}
+}
+@media (max-width:680px) {
+  h1 {font-size: 22px}
+  h2 {font-size: 16px}
+  header {margin-bottom: 5px; gap: 6px}
+  #subtitle {font-size: 12px}
+  .btn, .primary {padding-inline: 13px}
+  #login {padding: 15px}
+  .signin {max-width: 440px; grid-template-columns: minmax(0,1fr); border-radius: 21px}
+  .sky {aspect-ratio: 1.285/1}
+  .access {padding: 26px 24px 30px}
+  .access h1 {margin-top: 21px}
+  .access .brand {font-size: 18px}
+  .access .brand svg {width: 29px; height: 29px; border-radius: 10px}
+  #auth {margin-block: 20px 17px}
+  #workspace {padding-inline: 14px}
+  #page,.grid,.stack {gap: 13px}
+  .grid {grid-template-columns: minmax(0,1fr)}
+  .card {padding: 17px; border-radius: 16px}
+  .card-title {margin-bottom: 12px}
+  .summary {grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px 0; background: linear-gradient(165deg,#eeebff,#fff 75%)}
+  .summary > div {padding: 0}
+  .summary > div:first-child {grid-column: 1/-1; padding-left: 0}
+  .summary > div:nth-child(2) {border: none}
+  .summary > div:last-child {padding-left: 16px}
+  .summary h2 {font-size: 19px}
+  .summary > div + div h2 {font-size: 17px}
+  .summary p, .summary small {font-size: 12px}
+  .radar {margin-block: -4px}
+  .fields {gap: 14px}
+  .sliders {gap: 14px 23px}
+  .filters {grid-template-columns: minmax(0,1fr) auto}
+  .filters input {grid-row: 2; grid-column: 1/-1}
+  .filters .btn {grid-row: 1; grid-column: 2}
+  .record {display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 9px}
+  .record .info {grid-column: 1/-1; grid-row: 2}
+  .record .badge {justify-self: start}
+  .record time {text-align: right}
+  .record .icon {grid-column: 3}
+  dialog {padding: 19px}
+}
+@media (max-width:430px) {
+  .fields .wide {grid-column: 1/-1}
+  .tools {gap: 6px}
+  .tools .btn {font-size: 13px; padding-inline: 10px; gap: 5px}
+  #refresh {width: 40px}
+  .actions {gap: 8px}
+  .actions .btn {font-size: 13px; padding-inline: 11px}
+}
+@media (max-width:360px) {
+  #workspace > header {flex-wrap: wrap; align-items: flex-start}
+  #workspace > header .heading {width: 100%; display: flex; justify-content: space-between; align-items: baseline}
+  #workspace > header .tools {margin-top: 6px}
+  .tools #wake svg {display: none}
+  .card {padding: 15px}
+  .actions small {font-size: 11px}
+  #workspace {padding-inline: 10px}
+  .summary h2 {font-size: 18px}
+}
+@media (prefers-reduced-motion:reduce) {
+  *,*::before,*::after {transition: none !important; animation: none !important}
+}
+.sim-controls {display:grid;grid-template-columns:minmax(95px,1fr) minmax(116px,2fr);gap:15px;align-items:center}
+.sim-controls label {display:flex;flex-direction:column;gap:8px;font-size:13px;font-weight:600}
+.sim-list {margin:15px 0 9px}
+.sim-list .row,.sim-log {padding:11px 0;border-top:1px solid var(--line);font-size:14px;line-height:1.75}
+.sim-list .row {font-variant-numeric:tabular-nums;gap:5px}
+.sim-num {color:var(--accent);min-width:100px;text-align:right}
+@media(max-width:420px){.sim-list .row,.sim-log{font-size:12px}.sim-num{min-width:77px}}
+
+.lab{max-width:1120px;margin:auto;padding:36px 26px 55px}.lab-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:26px}
+.lab h1{font-size:27px;letter-spacing:.02em;line-height:1.6}.lab small{display:block;margin-top:6px}
+.lab .grid{margin-bottom:18px}.key{display:flex;align-items:center;justify-content:center;gap:20px}
+.key span:before{content:'';display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;background:#7566ef}
+.key span:first-child:before{background:#9aa0b8}.radar .original{stroke:#989db5;stroke-dasharray:4 4;fill:#b0b4cc10;stroke-width:1.5}
+.lab .sliders{gap:14px 35px}.lab .sim-controls{margin-top:15px}.lab .label{color:var(--accent);font-size:13px;font-weight:650}
+.controls0{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px}.controls0 label{display:flex;align-items:center;gap:6px}
+#notes{padding-top:14px;color:var(--minor)}.lab .btn{flex-shrink:0}input[type=checkbox]{accent-color:var(--accent)}
+@media(max-width:720px){.lab{padding:18px 12px 30px}.lab h1{font-size:22px}.lab .sliders{gap:14px}.lab .grid{grid-template-columns:1fr}.lab-top{margin-bottom:16px}.lab .btn{padding:7px 12px}}
+</style></head><body><div class="lab">
+<div class="lab-top"><div><div class="label">轻言 2.0　/　离线体验</div><h1>动机会怎样变化？</h1></div><button id="reset" class="btn" type="button">恢复初始值</button></div>
+<div class="grid"><section class="card"><div class="card-title"><h2>动机分布</h2><span id="summary" class="badge violet"></span></div>
+<div id="chart"></div><div class="key"><span>当前</span><span>活动后</span></div></section>
+<section class="card"><div class="card-title"><h2>模拟一段经历</h2></div>
+<p class="muted">先经过一段空闲时间，再做一件事。试试把阅读换成聊天，观察不同动机的变化。</p>
+<div class="sim-controls"><label>活动<select id="event"></select></label><label><span id="span"></span><input type="range" value="9" min="0" max="24" step="1" id="hours"></label></div>
+<div class="sim-list" id="result"></div>
+<small>每行依次显示当前值、静置后的值、事件增减和最终值。</small>
+<div class="controls0"><label><input id="novel" type="checkbox">模型发现新鲜事物</label><button id="apply" class="btn primary">接着模拟下一步</button></div></section></div>
+<section class="card"><div class="card-title"><h2>调整起点</h2><span class="muted" id="steps">第 1 步</span></div>
+<div class="sliders" id="sliders"></div>
+<small id="notes">使用云端程序的初始参数和事件规则。这个页面只在浏览器里计算，不连接网络、不产生费用。真实伙伴的长期兴趣会随活动和感受逐渐调整。</small></section>
+</div><script>
+const seed={"drives": {"curiosity": 61, "knowledge": 55, "social": 36, "creation": 42, "achievement": 46, "beauty": 30, "reflection": 39, "bond": 37, "autonomy": 55, "rest": 26}, "targets": {"curiosity": 95, "knowledge": 86, "social": 73, "creation": 83, "achievement": 81, "beauty": 75, "reflection": 78, "bond": 71, "autonomy": 72, "rest": 17}, "half": {"curiosity": 5, "knowledge": 9, "social": 12, "creation": 16, "achievement": 16, "beauty": 24, "reflection": 12, "bond": 24, "autonomy": 16, "rest": 4}, "effects": {"chat": {"social": -18, "bond": -12, "curiosity": 4, "reflection": 4, "rest": 2}, "read": {"knowledge": -24, "curiosity": 8, "beauty": -5, "reflection": 7, "rest": 9}, "web": {"knowledge": -12, "curiosity": -20, "achievement": -7, "rest": 9}, "create": {"creation": -28, "beauty": -19, "achievement": -12, "autonomy": -8, "rest": 10}, "associate": {"curiosity": 5, "reflection": -19, "autonomy": -14, "rest": 4}, "goal": {"achievement": -22, "curiosity": 4, "autonomy": -12, "rest": 7}, "contact": {"social": -24, "bond": -14, "rest": 3}, "phone": {"autonomy": -15, "rest": 3}, "journal": {"reflection": -28, "rest": 5}, "dream": {"reflection": -6, "rest": -19}, "compress": {"reflection": -15, "rest": 4}, "rest": {"rest": -28}}, "eventNames": {"read": "继续阅读", "web": "查阅资料", "create": "自由创作", "goal": "推进愿望", "associate": "随机联想", "journal": "写日记", "dream": "梦境", "rest": "休息", "contact": "主动问候", "phone": "申请手机操作", "compress": "整理记忆", "chat": "聊天"}};
+const state={...seed,drives:{...seed.drives}}, pick=id=>document.getElementById(id);
+  const names = {curiosity:'好奇', knowledge:'求知', social:'社交', creation:'创作', achievement:'成就',
+    beauty:'审美', reflection:'自省', bond:'关系', autonomy:'自主', rest:'休息'};
+  const el = (tag, cls, text) => {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    if (text != null) element.textContent = text;
+    return element;
+  };
+  const add = (parent, tag, cls, text) => {
+    const child = el(tag, cls, text);
+    parent.append(child);
+    return child;
+  };
+  function svgNode(name, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg',name);
+    Object.entries(attrs).forEach(([key,value]) => node.setAttribute(key,value));
+    return node;
+  }
+  function radar(parent) {
+    const data=Object.entries(names);
+    const svg=svgNode('svg',{viewBox:'0 0 370 300',class:'radar',role:'img',
+      'aria-label':data.map(([k,name])=>name+' '+Math.round(state.drives[k])).join('，')});
+    const point=(i,r)=>{
+      const theta=i*2*Math.PI/data.length;
+      return [185+Math.sin(theta)*r,150-Math.cos(theta)*r];
+    };
+    const polygon=(r,vs=state.drives)=>data.map(([k],i)=>point(i,r || Number(vs[k])*1.04).join(',')).join(' ');
+    for (let i=5;i>0;i--) svg.append(svgNode('polygon',{class:'ring',points:polygon(i*20.8)}));
+    data.forEach(([k,name],i)=>{
+      const [x,y]=point(i,104);
+      svg.append(svgNode('line',{class:'ray',x1:185,y1:150,x2:x,y2:y}));
+      const [lx,ly]=point(i,136);
+      const text=svgNode('text',{x:lx,y:ly+4,'text-anchor':'middle'});
+      text.textContent=name+' ';
+      const val=svgNode('tspan',{});
+      val.textContent=Math.round(state.drives[k]);
+      text.append(val); svg.append(text);
+    });
+    svg.append(svgNode('polygon',{class:'original',points:polygon(0,initial)}));svg.append(svgNode('polygon',{class:'shape',points:polygon()}));
+    data.forEach(([k],i)=>{
+      const [cx,cy]=point(i,state.drives[k]*1.04);
+      svg.append(svgNode('circle',{cx,cy,r:3.8}));
+    });
+    parent.append(svg);
+  }
+
+let initial={...seed.drives},n=1;
+const h=pick('hours'),act=pick('event'),extra=pick('novel');
+for(const key of Object.keys(seed.effects))add(act,'option','',seed.eventNames[key]).value=key;
+act.value='read';
+function sliders(){
+  const el=pick('sliders');el.replaceChildren();
+  for(const k in names){
+    const field=add(el,'label'),bar=add(field,'div','row',names[k]),val=add(bar,'output','',initial[k].toFixed(1));
+    const slider=add(field,'input');slider.min=0;slider.max=100;slider.step=.1;slider.type='range';slider.value=initial[k];
+    slider.oninput=()=>{val.textContent=Number(slider.value).toFixed(1);initial[k]=Number(slider.value);update()};
+  }
+}
+function update(){
+  pick('steps').textContent='第 '+n+' 步';pick('span').textContent='空闲 '+h.value+' 小时';
+  const diff={...seed.effects[act.value]};
+  extra.disabled=act.value==='dream'||act.value==='rest'||act.value==='compress';
+  if(extra.checked&&!extra.disabled)diff.curiosity=(diff.curiosity||0)+4;
+  const lines=pick('result');lines.replaceChildren();const result={};
+  for(const key in initial){
+    const base=seed.targets[key],v=base+(initial[key]-base)*2**(-Number(h.value)/seed.half[key]),d=diff[key]||0;
+    result[key]=Math.max(0,Math.min(100,v+d));
+    if(d){
+      const line=add(lines,'div','row');add(line,'b','',names[key]);add(line,'span','muted',initial[key].toFixed(1)+' → '+v.toFixed(1));add(line,'b','sim-num',(d>0?'+':'')+d+' → '+result[key].toFixed(1));
+    }
+  }
+  state.drives=result;pick('chart').replaceChildren();radar(pick('chart'));pick('summary').textContent=h.value+' 小时后 · '+seed.eventNames[act.value];
+}
+h.oninput=act.onchange=extra.onchange=update;
+pick('apply').onclick=()=>{initial={...state.drives};n++;sliders();update()};
+pick('reset').onclick=()=>{initial={...seed.drives};n=1;act.value='read';h.value=9;extra.checked=false;sliders();update()};
+sliders();update();
+</script></body></html>

@@ -1,0 +1,622 @@
+(() => {
+  'use strict';
+  const $ = selector => document.querySelector(selector);
+  const page = $('#page'), dialog = $('#modal'), body = $('#modal-body');
+  const icons = {
+    home: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    sliders: 'M3 6h3m6 0h9M3 18h9m6 0h3M3 12h12m6 0h0M6 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M12 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M15 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+    records: 'M5 4q0-1 2-1h13v18H7a2 2 0 0 1-2-2zM5 18h15M9 8h7M9 12h5',
+    clock: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7v5l3.5 2',
+    guard: 'M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8.5 12l2.5 2.5 4.5-5',
+    person: 'M8 8a4 4 0 1 0 8 0a4 4 0 1 0-8 0M4 21v-2q0-4 5-4h6q5 0 5 4v2',
+    exit: 'M11 4H4v16h7M9 12h12m-5-5 5 5-5 5',
+    refresh: 'M20 9a8.5 8.5 0 0 0-15-3L3 9m0-6v6h6m-5 6a8.5 8.5 0 0 0 15 3l2-3m0 6v-6h-6',
+    play: 'M7 4v16l13-8z',
+    right: 'm9 5 7 7-7 7',
+    eye: 'M2 12q10-15 20 0-10 15-20 0M9 12a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
+    hidden: 'M2 12q3-5 6-6m4-1q6 1 10 7l-4 5M2 12q6 9 13 6M3 3l18 18',
+    close: 'M6 6l12 12M6 18 18 6',
+    mood: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M9 9h.1m5.9 0h.1M8.5 14q3.5 4 7 0',
+    plus: 'M4 12h16M12 4v16',
+    pulse: 'M2 12h5l3-8 4 16 3-8h5',
+    lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3'
+  };
+  const names = {curiosity:'好奇', knowledge:'求知', social:'社交', creation:'创作', achievement:'成就',
+    beauty:'审美', reflection:'自省', bond:'关系', autonomy:'自主', rest:'休息'};
+  const groups = {activities:'行动记录', memories:'长期记忆', thoughts:'思绪', diary:'私人日记', dreams:'梦境',
+    traits:'人格演变', messages:'对话消息', requests:'手机申请'};
+  const categories = {user:'用户', self:'自我', world:'世界', shared:'共同经历', episode:'事件'};
+  const states = {pending:'待审批', approved:'已批准', denied:'已拒绝', rejected:'已拒绝', expired:'已过期',
+    done:'已完成', executed:'已执行', revoked:'已撤销', failed:'失败', consumed:'已使用'};
+  const tabs = {home:['运行总览','总览','home'], profile:['性格与动机','设定','sliders'],
+    records:['记忆与记录','记录','records'], schedule:['自动调度','调度','clock'], safety:['安全控制','安全','guard']};
+  let state = null, token = '', controller = null, active = 'home', dirty = false, section = 'drives',
+      group = 'activities', filter = '', index = 0, toastTimer;
+  const el = (tag, cls, text) => {
+    const element = document.createElement(tag);
+    if (cls) element.className = cls;
+    if (text != null) element.textContent = text;
+    return element;
+  };
+  const add = (parent, tag, cls, text) => {
+    const child = el(tag, cls, text);
+    parent.append(child);
+    return child;
+  };
+  function svgNode(name, attrs) {
+    const node = document.createElementNS('http://www.w3.org/2000/svg',name);
+    Object.entries(attrs).forEach(([key,value]) => node.setAttribute(key,value));
+    return node;
+  }
+  function icon(type) {
+    const node = svgNode('svg',{viewBox:'0 0 24 24',class:'icon','aria-hidden':true});
+    node.append(svgNode('path',{d:icons[type]}));
+    return node;
+  }
+  function button(parent, cls, text, action, glyph) {
+    const b = add(parent,'button',cls,text);
+    b.type = 'button';
+    if (glyph) b.prepend(icon(glyph));
+    b.onclick = action;
+    return b;
+  }
+  function card(parent, name, link, action) {
+    const node = add(parent,'section','card');
+    const header = add(node,'div','card-title');
+    add(header,'h2','',name);
+    if (link) button(header,'plain',link,action).append(icon('right'));
+    return node;
+  }
+  const badge = (parent,text,cls='') => add(parent,'span','badge '+cls,text);
+  const currency = n => Number(n).toLocaleString('zh-CN',{style:'currency',currency:'CNY',maximumFractionDigits:2});
+  const pad = n => String(n).padStart(2,'0');
+  function at(ms,full=false) {
+    if (!ms) return '—';
+    const d = new Date(ms);
+    return (full ? d.getFullYear() + '/' : '') + pad(d.getMonth()+1)+'/'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes());
+  }
+  function toast(text) {
+    const node=$('#toast');
+    node.textContent = text;
+    node.hidden = !text;
+    clearTimeout(toastTimer);
+    toastTimer=setTimeout(()=>{node.hidden=true},3800);
+  }
+  function close() {
+    dialog.close();
+    body.replaceChildren();
+    $('#modal-title').textContent='';
+    $('.modal-actions').replaceChildren();
+  }
+  function openModal(title, label, fn, danger=false) {
+    if (dialog.open) close();
+    $('#modal-title').textContent = title;
+    const actions=$('.modal-actions');
+    button(actions,'btn',fn?'取消':'关闭',close);
+    const confirm=fn && button(actions,'btn '+(danger?'danger':'primary'),label,fn);
+    dialog.showModal();
+    return confirm;
+  }
+  function ask(title,text,label,fn,danger=false) {
+    openModal(title,label,()=>{close();fn()},danger);
+    add(body,'p','',text);
+  }
+  function leaving(fn) {
+    if (controller) return;
+    if (dirty) ask('放弃未保存的修改？','继续操作会丢弃本页的修改。','放弃修改',()=>{dirty=false;fn()},true);
+    else fn();
+  }
+  function logout(message='') {
+    if (controller) controller.abort();
+    controller=null;
+    state=null;
+    token='';
+    dirty=false;
+    group='activities'; section='drives'; filter=''; index=0; active='home';
+    close();
+    toast('');
+    page.replaceChildren();
+    $('#subtitle').textContent='';
+    $('#warning').textContent='';
+    $('#token').value='';
+    peek(false);
+    $('#app').hidden=true;
+    $('#login').hidden=false;
+    $('#auth-error').hidden=!message;
+    $('#auth-error').textContent=message;
+    $('#enter').disabled=false;
+    $('#enter').textContent='进入管理台';
+    $('#app').classList.remove('waiting');
+    page.inert=false;
+  }
+  async function post(command,success) {
+    if (controller) return;
+    const login=!state, current=new AbortController();
+    controller=current;
+    const timer=setTimeout(()=>current.abort(),command.op==='wake'?190000:30000);
+    if (login) {
+      $('#enter').disabled=true;
+      $('#enter').textContent='正在验证…';
+      $('#auth-error').hidden=true;
+    } else {
+      $('#app').classList.add('waiting');
+      page.inert=true;
+      if (command.op==='wake') toast('已请求运行，请稍候…');
+    }
+    try {
+      const response=await fetch('/api',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
+        body:JSON.stringify(command),signal:current.signal});
+      const data=await response.json();
+      if (controller!==current) return;
+      if (!response.ok || !data.ok) {
+        const msg=String(data.error||'操作未完成，请重试。').slice(0,240);
+        if (login || response.status===401) logout(msg);
+        else toast(msg);
+        return;
+      }
+      if (!data.settings || !data.drives || !data.usage) throw new Error();
+      if (command.op==='pause' && command.paused && dirty && active!=='safety') {
+        state.settings.paused=true;
+        $('#halt').disabled=true;
+        $('#warning').textContent='已全局暂停。可在安全控制中恢复。';
+        $('#warning').hidden=false;
+        toast('已暂停运行，未保存的修改仍保留在本页。');
+        return;
+      }
+      state=data;
+      dirty=false;
+      $('#login').hidden=true;
+      $('#app').hidden=false;
+      if (command.op==='reset') {active='home'; group='activities'; filter=''; index=0}
+      render();
+      if (login || command.op==='reset') window.scrollTo(0,0);
+      if (data.notice||success) toast(data.notice||success);
+    } catch (_) {
+      if (controller!==current) return;
+      const msg=current.signal.aborted?'请求超时，请刷新核对结果。':'无法连接管理服务，请检查服务器和网络。';
+      if (login) logout(msg); else toast(msg);
+    } finally {
+      clearTimeout(timer);
+      if (current===controller) {
+        controller=null;
+        $('#app').classList.remove('waiting');
+        page.inert=false;
+        $('#enter').disabled=false;
+        $('#enter').textContent='进入管理台';
+      }
+    }
+  }
+  function go(view, sub) {
+    if (active===view && !sub) return;
+    leaving(()=>{
+      active=view;
+      if (view==='records' && sub) {group=sub; filter=''; index=0}
+      if (view==='profile' && sub) section=sub;
+      render();
+      window.scrollTo(0,0);
+      $('#title').focus({preventScroll:true});
+    });
+  }
+  function render() {
+    const p=state.settings;
+    $('#title').textContent=tabs[active][0];
+    $('#subtitle').textContent=({
+      home:'更新于 '+at(Date.now()),profile:'自由设定，随时调整',records:'查看不会改变已读状态',
+      schedule:'按服务器时区运行',safety:'权限、暂停与数据管理'
+    })[active];
+    document.querySelectorAll('nav button').forEach(b=>{
+      if (b.dataset.view===active) b.setAttribute('aria-current','page');
+      else b.removeAttribute('aria-current');
+    });
+    $('#wake').hidden=active!=='home';
+    $('#wake').disabled=p.paused || !state.modelReady || state.busy;
+    $('#halt').disabled=p.paused;
+    const message=p.paused?'已全局暂停。可在安全控制中恢复。':!state.modelReady?'云端模型尚未配置，暂时无法运行。':'';
+    $('#warning').hidden=!message;
+    $('#warning').textContent=message;
+    page.replaceChildren();
+    ({home,profile,records,schedule,safety})[active]();
+  }
+  function radar(parent) {
+    const data=Object.entries(names);
+    const svg=svgNode('svg',{viewBox:'0 0 370 300',class:'radar',role:'img',
+      'aria-label':data.map(([k,name])=>name+' '+Math.round(state.drives[k])).join('，')});
+    const point=(i,r)=>{
+      const theta=i*2*Math.PI/data.length;
+      return [185+Math.sin(theta)*r,150-Math.cos(theta)*r];
+    };
+    const polygon=r=>data.map(([k],i)=>point(i,r || Number(state.drives[k])*1.04).join(',')).join(' ');
+    for (let i=5;i>0;i--) svg.append(svgNode('polygon',{class:'ring',points:polygon(i*20.8)}));
+    data.forEach(([k,name],i)=>{
+      const [x,y]=point(i,104);
+      svg.append(svgNode('line',{class:'ray',x1:185,y1:150,x2:x,y2:y}));
+      const [lx,ly]=point(i,136);
+      const text=svgNode('text',{x:lx,y:ly+4,'text-anchor':'middle'});
+      text.textContent=name+' ';
+      const val=svgNode('tspan',{});
+      val.textContent=Math.round(state.drives[k]);
+      text.append(val); svg.append(text);
+    });
+    svg.append(svgNode('polygon',{class:'shape',points:polygon()}));
+    data.forEach(([k],i)=>{
+      const [cx,cy]=point(i,state.drives[k]*1.04);
+      svg.append(svgNode('circle',{cx,cy,r:3.8}));
+    });
+    parent.append(svg);
+  }
+  function meter(parent,label,value,max,cls,desc) {
+    const area=add(parent,'div','meter '+(value>=max && max?'warn':cls));
+    const top=add(area,'div','row');
+    add(top,'span','',label);
+    add(top,'b','',desc||value+' / '+max);
+    const bar=add(area,'progress');
+    bar.max=Math.max(1,max); bar.value=value;
+    bar.setAttribute('aria-label',label);
+  }
+  function home() {
+    const p=state.settings,u=state.usage;
+    const head=add(page,'div','card summary');
+    const main=add(head,'div'), strip=add(main,'div','strap');
+    add(strip,'strong','',state.name||'轻言');
+    const status=p.paused?'已暂停':!state.modelReady?'待配置':p.auto?'自动运行':'手动运行';
+    badge(strip,state.busy && !p.paused?'正在处理':status,p.paused?'warn':state.busy || p.auto && state.modelReady?'good':'violet');
+    add(main,'h2','',state.activity||'等待交流');
+    add(main,'p','',u.model||'未连接模型');
+    function metric(glyph,label,value,note) {
+      const block=add(head,'div');
+      add(block,'small','',label).prepend(icon(glyph));
+      add(block,'h2','',value);
+      add(block,'p','',note);
+    }
+    metric('mood','当前心情',state.mood||'—',(state.memories||[]).length+' 条长期记忆');
+    metric('clock','下次运行',state.next?at(state.next):'未安排',p.minGap+'–'+p.maxGap+' 分钟间隔');
+    const grid=add(page,'div','grid home-grid');
+    radar(card(grid,'动机分布','调整动机',()=>go('profile','drives')));
+    const budget=card(grid,'用量与预算','调整预算',()=>go('schedule'));
+    budget.classList.add('budget');
+    const bill=add(budget,'div','bill');
+    const total=Number(u.cost)+Number(p.baseCost);
+    const cost=add(bill,'div','row');
+    add(cost,'b','',currency(total)); add(cost,'span','muted',' / '+currency(p.monthly));
+    meter(bill,'本月估算',total,p.monthly,'',Math.round(total/p.monthly*100)+'%');
+    meter(bill,'今日自主调用',u.todayCalls,p.dailyCalls,'teal');
+    meter(bill,'今日主动消息',u.todayMessages,p.dailyMessages,'gold');
+    add(budget,'small','','含 API 估算 '+currency(u.cost)+' 和固定开销 '+currency(p.baseCost)+'，实际费用以服务商账单为准。');
+    const recent=card(page,'最近行动','全部记录',()=>go('records','activities'));
+    const list=state.activities||[];
+    if (!list.length) empty(recent,'暂无行动记录');
+    for (const record of list.slice(0,4)) row(recent,'activities',record);
+  }
+  function editor(op='settings') {
+    const form=add(page,'form','stack'), old=state[op];
+    form.autocomplete='off';
+    const saveBar=el('div','actions');
+    const label=add(saveBar,'small','','未修改');
+    const cancel=button(saveBar,'btn','撤销',()=>{dirty=false;render()});
+    const save=button(saveBar,'btn primary','保存修改');
+    save.type='submit';
+    cancel.disabled=save.disabled=true;
+    function patch() {
+      const next={};
+      for (const field of form.elements) {
+        if (!field.name || field.disabled) continue;
+        const type=field.type;
+        const value=type==='checkbox'?field.checked:type==='number'||type==='range'?Number(field.value):field.value;
+        const original=old[field.name];
+        if (value!==original) next[field.name]=value;
+      }
+      return next;
+    }
+    form.oninput=()=>{
+      const count=Object.keys(patch()).length;
+      dirty=count>0;
+      cancel.disabled=save.disabled=!dirty;
+      label.textContent=dirty?count+' 项未保存':'未修改';
+    };
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if (!dirty) return;
+      const delta=patch(), combined={...old,...delta};
+      if (op==='settings') {
+        if (combined.minGap>combined.maxGap) return toast('最长间隔不能小于最短间隔。');
+        if (combined.monthly<=combined.baseCost) return toast('固定开销应低于每月预算。');
+      }
+      post({op,patch:delta},'修改已保存');
+    };
+    return {form,finish:()=>form.append(saveBar)};
+  }
+  function field(parent,key,caption,kind='text',min,max,help) {
+    const label=add(parent,'label',kind==='textarea'?'full':'',caption);
+    const input=add(label,kind==='textarea'?'textarea':'input');
+    input.name=key; input.value=state.settings[key];
+    if (kind!=='textarea') input.type=kind;
+    if (kind==='number') {
+      input.min=min;input.max=max; input.required=true; input.step=1;
+    } else {
+      input.maxLength=500; input.placeholder='可留空';
+    }
+    if (help) add(label,'small','',help);
+    return input;
+  }
+  function toggle(parent,key,title,desc) {
+    const label=add(parent,'label','switch'), text=add(label,'span','',title);
+    add(text,'small','',desc);
+    const box=add(label,'input');
+    box.type='checkbox';box.setAttribute('role','switch');box.name=key;box.checked=state.settings[key];
+    return box;
+  }
+  function forecast(parent) {
+    if(!state.targets||!state.effects||!state.half)return;
+    const section=card(parent,'动机推演');
+    add(section,'p','muted','选一项活动，看看静置一段时间再完成它会发生什么。只做本地计算，不调用模型，也不改变真实动机。');
+    const inputs=add(section,'div','sim-controls');
+    const eventBox=add(inputs,'label','','活动');
+    const event=add(eventBox,'select');
+    for(const k of Object.keys(state.effects)) {
+      const opt=add(event,'option','',state.eventNames[k]);
+      opt.value=k;
+    }
+    event.value='read';
+    const hoursBox=add(inputs,'label'),cap=add(hoursBox,'span'),hours=add(hoursBox,'input');
+    hours.type='range';hours.min=0;hours.max=24;hours.step=1;hours.value=9;
+    const list=add(section,'div','sim-list');
+    function refresh(){
+      cap.textContent='静置 '+hours.value+' 小时';
+      list.replaceChildren();
+      for(const [k,change] of Object.entries(state.effects[event.value])){
+        const base=Math.max(0,Math.min(100,state.targets[k]+(state.inclination[k]||0)));
+        const before=base+(state.drives[k]-base)*2**(-hours.value/state.half[k]);
+        const after=Math.max(0,Math.min(100,before+change));
+        const line=add(list,'div','row');
+        add(line,'b','',names[k]);
+        add(line,'span','muted',state.drives[k].toFixed(1)+' → '+before.toFixed(1));
+        add(line,'b','sim-num',(change>0?'+':'')+change+' → '+after.toFixed(1));
+      }
+    }
+    hours.oninput=event.onchange=refresh;refresh();
+    add(section,'small','','从左到右为当前值、静置后的值、活动增减和结果。模型标记新鲜感时，好奇心另加 4 点。所有动机限制在 0 至 100。');
+    if(state.driveLog && state.driveLog.length){
+      const hist=card(parent,'最近的实际变化');
+      for(const record of state.driveLog.slice(0,6)){
+        const line=add(hist,'div','sim-log');
+        add(line,'b','',record.label+' · '+at(record.at));
+        add(line,'div','muted',Object.entries(record.changes).map(([k,v])=>names[k]+' '+v[0]+' → '+v[1]).join('　')||'数值已到边界');
+      }
+    }
+  }
+  function profile() {
+    const bar=add(page,'div','tabs');
+    for (const [key,title] of [['drives','动机调节'],['settings','性格设置']]) {
+      const b=button(bar,'',title,()=>{if (key!==section) go('profile',key)});
+      if (key===section) b.setAttribute('aria-current','page');
+    }
+    const {form,finish}=editor(section);
+    if (section==='drives') {
+      const sliders=card(form,'当前动机');
+      add(sliders,'p','muted','将数值调到 0 至 100 之间。数值越高，相关行动越有可能被选中。动机会随时间和行动继续变化。');
+      const fields=add(sliders,'div','sliders');
+      for (const [key,name] of Object.entries(names)) {
+        const box=add(fields,'label');
+        const head=add(box,'span','row',name);
+        const val=add(head,'output','',state.drives[key]);
+        const slider=add(box,'input');
+        slider.type='range';slider.name=key;slider.min=0;slider.max=100;slider.step=0.1;slider.value=state.drives[key];
+        slider.setAttribute('aria-label',name);
+        slider.oninput=()=>{val.value=slider.value};
+      }
+    } else {
+      const profile=card(form,'基本资料');
+      add(profile,'p','muted','所有项目都可以留空，每项最多 500 字。');
+      const fields=add(profile,'div','fields');
+      field(fields,'name','名字'); field(fields,'gender','性别'); field(fields,'age','年龄'); field(fields,'relationship','与你的关系');
+      const more=add(card(form,'性格与偏好'),'div','fields');
+      for (const [key,title] of Object.entries({personality:'性格',style:'说话风格',values:'价值观',goals:'愿望与目标',background:'背景经历'}))
+        field(more,key,title,'textarea');
+      field(more,'interests','公开兴趣','textarea',null,null,'启用联网搜索后，这里的兴趣会用于生成检索词，请勿填写隐私信息。');
+    }
+    finish();
+    if (section==='drives') forecast(page);
+  }
+  function schedule() {
+    const {form,finish}=editor();
+    const grid=add(form,'div','grid');
+    const plan=card(grid,'运行节奏');
+    toggle(plan,'auto','自动运行','根据当前动机在设定的间隔内安排下一次行动。');
+    const gap=add(plan,'div','fields');
+    field(gap,'minGap','最短间隔（分钟）','number',10,240,'10 至 240 分钟');
+    field(gap,'maxGap','最长间隔（分钟）','number',10,720,'10 至 720 分钟');
+    const night=card(grid,'免打扰时段');
+    add(night,'p','muted','采用 24 小时制。起止相同表示不设免打扰时段。');
+    const hours=add(night,'div','fields');
+    field(hours,'quietStart','开始时间（时）','number',0,23);
+    field(hours,'quietEnd','结束时间（时）','number',0,23);
+    toggle(night,'dream','生成梦境','夜间可以基于已有记录生成梦境，可能产生模型费用。');
+    const budget=card(form,'预算与限额');
+    const fields=add(budget,'div','fields');
+    field(fields,'monthly','每月预算（元）','number',1,10000,'总预算包含固定开销。');
+    field(fields,'baseCost','固定开销（元）','number',0,10000,'预留服务器等每月固定成本。');
+    field(fields,'dailyCalls','每日自主调用上限','number',1,200,'1 至 200 次');
+    field(fields,'dailyMessages','每日主动消息上限','number',0,10,'0 至 10 条，设为 0 即停发。');
+    add(budget,'p','notice','系统按估算费用执行预算限制。服务商实际扣费可能不同，建议同时在服务商处设置消费限额。');
+    finish();
+  }
+  function safety() {
+    const paused=state.settings.paused;
+    const top=add(page,'section','card controls');
+    add(top,'h2','',paused?'当前已暂停':'全局暂停');
+    add(top,'p','',paused?'恢复后仍按原有的权限、调度和预算运行。':'暂停后停止发起新的模型调用。已发往服务商的请求仍可能计费。');
+    button(top,'btn '+(paused?'primary':'danger'),paused?'恢复运行':'暂停运行',()=>{
+      const send=()=>post({op:'pause',paused:!paused},paused?'已恢复运行':'已暂停运行');
+      if (paused) leaving(()=>ask('恢复运行？','自动调度已开启时，恢复后可能继续调用模型并产生费用。','恢复运行',send));
+      else send();
+    });
+    const {form,finish}=editor();
+    const auth=card(form,'行动权限');
+    toggle(auth,'remember','整理对话记忆','允许从对话中提取长期记忆。');
+    toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
+    toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣生成检索词并发送至 Tavily。':'尚未配置 Tavily 服务，配置后才能搜索。').disabled=!state.searchReady && !state.settings.web;
+    toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
+    toggle(auth,'phone','申请手机操作','仅允许申请打开应用、进入闹钟界面或搜索。每次操作必须在手机上单独批准。');
+    finish();
+    const grid=add(page,'div','grid');
+    const book=add(grid,'section','card controls');
+    add(book,'h2','','已导入的书');
+    if (state.book) {
+      add(book,'p','',state.book.name+' · 已读 '+Math.round(state.book.progress)+'%');
+      button(book,'btn danger','移除书籍',()=>leaving(()=>ask('移除当前书籍？','书籍和阅读进度将从云端移除。','确认移除',()=>post({op:'remove_book'},'书籍已移除'),true)));
+    } else add(book,'p','','暂无书籍，可从手机端导入。');
+    const wipe=add(grid,'section','card controls warn-card');
+    add(wipe,'h2','','清除全部个人数据');
+    add(wipe,'p','','删除全部云端记录、书籍和个人设置。此操作无法撤销。');
+    button(wipe,'btn danger','清除全部数据',()=>leaving(()=>{
+      const confirm=openModal('确认清除全部数据？','永久清除',()=>{
+        if (input.value!=='RESET') return;
+        close();post({op:'reset',confirm:'RESET'},'个人数据已清除');
+      },true);
+      confirm.disabled=true;
+      add(body,'p','','所有云端个人记录、书籍和设置都会被清除，无法恢复。本期用量将保留至计费周期结束。');
+      const input=add(add(body,'label','','输入 RESET 以确认'),'input');
+      input.autocomplete='off'; input.oninput=()=>{confirm.disabled=input.value!=='RESET'};
+    }));
+  }
+  function recordTitle(type,r) {
+    if (type==='messages') return r.role==='user'?'用户消息':r.proactive?'主动消息':'模型回复';
+    return r.title||r.target||groups[type];
+  }
+  function tag(type,r) {
+    if (type==='diary') return r.shared?'已分享':'私人';
+    if (type==='memories') return categories[r.category]||'记忆';
+    if (type==='requests') return states[r.status]||'手机申请';
+    if (type==='messages') return r.role==='user'?'用户':r.proactive?'主动':'回复';
+    return groups[type];
+  }
+  function row(parent,type,r) {
+    const article=button(parent,'record','',()=>details(type,r));
+    badge(article,tag(type,r),'violet');
+    const info=add(article,'span','info');
+    add(info,'strong','',recordTitle(type,r));
+    add(info,'p','',(r.text||r.reason||'').slice(0,260));
+    add(article,'time','',at(r.at));
+    article.append(icon('right'));
+  }
+  function details(type,r) {
+    const title=recordTitle(type,r);
+    openModal(title,'删除记录',()=>{
+      const notice=type==='requests'?'删除后，尚未执行的申请会失效。':'所选记录和直接关联的记忆、思绪及人格变化将永久删除，此操作无法撤销。';
+      ask('删除这条记录？',notice,'确认删除',()=>post({op:'delete',group:type,id:r.id},'记录已删除'),true);
+    },true);
+    const meta=add(body,'div','strap');
+    badge(meta,tag(type,r),'violet');
+    add(meta,'small','',at(r.at,true));
+    if (type==='memories') add(meta,'small','','重要度 '+r.importance);
+    if (type==='requests') {
+      if (r.kind) add(body,'p','','类型 · '+({open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
+      if (r.target) add(body,'p','','目标 · '+r.target);
+      if (r.reason && r.text!==r.reason) add(body,'p','','理由 · '+r.reason);
+      add(body,'p','notice','审批仅可在手机上完成。删除可使未执行的申请失效。');
+    }
+    if (r.text) add(body,'p','detail',r.text);
+  }
+  function empty(parent,text) {
+    const box=add(parent,'div','empty');
+    box.append(icon('records'),el('span','',text));
+  }
+  function memory() {
+    const confirm=openModal('添加长期记忆','保存记忆',()=>{
+      if (!text.value.trim()) return;
+      const cmd={op:'remember',category:category.value,text:text.value.trim()};
+      close(); group='memories';filter='';index=0;post(cmd,'记忆已添加');
+    });
+    confirm.disabled=true;
+    const category=add(add(body,'label','','分类'),'select');
+    Object.entries(categories).forEach(([id,name])=>category.add(new Option(name,id)));
+    const text=add(add(body,'label','','记忆内容'),'textarea');
+    text.maxLength=420; text.rows=5; text.placeholder='写下希望保留的内容，最多 420 字。';
+    text.oninput=()=>{confirm.disabled=!text.value.trim()};
+  }
+  function records() {
+    const wrap=add(page,'section','card');
+    const controls=add(wrap,'div','filters');
+    const select=add(controls,'select');
+    select.setAttribute('aria-label','记录类型');
+    for (const [id,name] of Object.entries(groups)) select.add(new Option(name+' · '+(state[id]||[]).length,id));
+    select.value=group;
+    const search=add(controls,'input');
+    search.type='search';search.autocomplete='off';search.placeholder='搜索当前记录';search.value=filter;search.setAttribute('aria-label','搜索记录');
+    button(controls,'btn','添加记忆',memory,'plus');
+    const results=add(wrap,'div');
+    const size=12;
+    function list() {
+      const query=filter.trim().toLocaleLowerCase();
+      const found=(state[group]||[]).filter(r=>!query||[recordTitle(group,r),r.text,r.target,r.reason,tag(group,r)]
+        .some(value=>String(value||'').toLocaleLowerCase().includes(query)));
+      if (group==='messages') found.reverse();
+      const pages=Math.ceil(found.length/size);
+      index=Math.max(0,Math.min(index,pages-1));
+      results.replaceChildren();
+      if (!found.length) empty(results,query?'没有匹配的记录':'还没有'+groups[group]);
+      else for (const r of found.slice(index*size,(index+1)*size)) row(results,group,r);
+      if (pages>1) {
+        const paging=add(results,'div','pagination');
+        const change=n=>()=>{index+=n; list(); window.scrollTo(0,0)};
+        button(paging,'btn','上一页',change(-1)).disabled=index===0;
+        add(paging,'span','muted',(index+1)+' / '+pages);
+        button(paging,'btn','下一页',change(1)).disabled=index===pages-1;
+      }
+    }
+    select.onchange=()=>{group=select.value;filter=search.value='';index=0;list()};
+    search.oninput=()=>{filter=search.value;index=0;list()};
+    list();
+  }
+  function peek(show) {
+    $('#token').type=show?'text':'password';
+    $('#peek').setAttribute('aria-label',show?'隐藏令牌':'显示令牌');
+    $('#peek').replaceChildren(icon(show?'hidden':'eye'));
+  }
+  function nav() {
+    const short=matchMedia('(max-width:880px)').matches;
+    $('nav').replaceChildren();
+    for (const [id,[label,brief,glyph]] of Object.entries(tabs)) {
+      const b=button($('nav'),'',short?brief:label,()=>go(id),glyph);
+      b.dataset.view=id;
+      b.setAttribute('aria-label',label);
+      if (active===id) b.setAttribute('aria-current','page');
+    }
+  }
+  nav();
+  matchMedia('(max-width:880px)').addEventListener('change',nav);
+  $('#peek').onclick=()=>peek($('#token').type==='password');
+  peek(false);
+  $('#local').prepend(icon('lock'));
+  $('#refresh').append(icon('refresh'));
+  $('#wake').prepend(icon('play'));
+  $('#close').append(icon('close'));
+  $('.account').prepend(icon('person'));
+  $('#logout').prepend(icon('exit'));
+  $('#logout').onclick=()=>logout();
+  $('#close').onclick=close;
+  dialog.oncancel=e=>{e.preventDefault();close()};
+  $('#refresh').onclick=()=>leaving(()=>post({op:'admin'},'已更新'));
+  $('#halt').onclick=()=>{
+    if (!state || state.settings.paused) return;
+    if (controller) controller.abort();
+    controller=null;
+    toast('正在请求全局暂停…');
+    post({op:'pause',paused:true},'已暂停运行');
+  };
+  $('#wake').onclick=()=>{
+    if (!controller) ask('手动运行一次？','立即尝试一次自主行动，可能调用模型并产生费用。','运行一次',()=>post({op:'wake'},'运行请求已处理'));
+  };
+  $('#auth').onsubmit=e=>{
+    e.preventDefault();
+    if (controller) return;
+    token=$('#token').value.trim();$('#token').value='';peek(false);
+    if (!token || /[^\x21-\x7e]/.test(token)) return logout('请填写有效的管理令牌。');
+    post({op:'admin'});
+  };
+  window.addEventListener('pagehide',()=>logout());
+  setInterval(()=>{
+    if (state && active==='home' && !dirty && !controller && !dialog.open && !document.hidden && !getSelection().toString()) post({op:'admin'});
+  },30000);
+})();

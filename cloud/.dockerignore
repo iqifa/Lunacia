@@ -1,0 +1,9 @@
+*
+!requirements.txt
+!server.py
+!service.py
+!notebook.py
+!mind.py
+!gateway.py
+!static/
+!static/**
