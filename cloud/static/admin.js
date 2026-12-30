@@ -17,6 +17,9 @@
     hidden: 'M2 12q3-5 6-6m4-1q6 1 10 7l-4 5M2 12q6 9 13 6M3 3l18 18',
     close: 'M6 6l12 12M6 18 18 6',
     mood: 'M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M9 9h.1m5.9 0h.1M8.5 14q3.5 4 7 0',
+    heart: 'M12 20 4.6 13C-2 6.7 6.8-.4 12 6.7 17.2-.4 26 6.7 19.4 13Z',
+    star: 'm12 3 2.9 5.7 6.4 1-4.6 4.5 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.6-4.5 6.4-1Z',
+    chat: 'M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.5-4.9A8.5 8.5 0 1 1 20.5 11.5ZM8 11.5h.1M12 11.5h.1M16 11.5h.1',
     plus: 'M4 12h16M12 4v16',
     pulse: 'M2 12h5l3-8 4 16 3-8h5',
     lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3'
@@ -26,12 +29,15 @@
   const groups = {activities:'行动记录', memories:'长期记忆', thoughts:'未完成的愿望', thoughtLog:'今日思考日志',
     diary:'私人日记', dreams:'梦境', traits:'人格演变', messages:'对话消息', requests:'手机申请'};
   const categories = {user:'用户', self:'自我', world:'世界', shared:'共同经历', episode:'事件'};
+  const impressionTypes = {care:['相处方式','chat'],preference:['喜好与习惯','mood'],concern:['在意的事','heart'],
+    boundary:['相处边界','guard'],moment:['共同回忆','star']};
+  const impressionKinds = {inferred:['初步印象','warn'],stated:['亲口说过','violet'],manual:['你已确认','good']};
   const states = {pending:'待审批', approved:'已批准', denied:'已拒绝', rejected:'已拒绝', expired:'已过期',
     done:'已完成', executed:'已执行', revoked:'已撤销', failed:'失败', consumed:'已使用'};
   const tabs = {home:['运行总览','总览','home'], profile:['性格与动机','设定','sliders'],
     records:['记忆与记录','记录','records'], schedule:['自动调度','调度','clock'], safety:['安全控制','安全','guard']};
   let state = null, token = '', controller = null, active = 'home', dirty = false, section = 'drives',
-      group = 'activities', filter = '', index = 0, toastTimer;
+      group = 'activities', filter = '', index = 0, showingImpressions = false, toastTimer;
   const el = (tag, cls, text) => {
     const element = document.createElement(tag);
     if (cls) element.className = cls;
@@ -112,7 +118,7 @@
     state=null;
     token='';
     dirty=false;
-    group='activities'; section='drives'; filter=''; index=0; active='home';
+    group='activities'; section='drives'; filter=''; index=0; active='home'; showingImpressions=false;
     close();
     toast('');
     page.replaceChildren();
@@ -129,7 +135,7 @@
     $('#app').classList.remove('waiting');
     page.inert=false;
   }
-  async function post(command,success) {
+  async function post(command,success,onError=toast) {
     if (controller) return;
     const login=!state, current=new AbortController();
     controller=current;
@@ -152,7 +158,7 @@
       if (!response.ok || !data.ok) {
         const msg=String(data.error||'操作未完成，请重试。').slice(0,240);
         if (login || response.status===401) logout(msg);
-        else toast(msg);
+        else onError(msg);
         return;
       }
       if (!data.settings || !data.drives || !data.usage) throw new Error();
@@ -168,14 +174,14 @@
       dirty=false;
       $('#login').hidden=true;
       $('#app').hidden=false;
-      if (command.op==='reset') {active='home'; group='activities'; filter=''; index=0}
+      if (command.op==='reset') {active='home'; group='activities'; filter=''; index=0; showingImpressions=false}
       render();
       if (login || command.op==='reset') window.scrollTo(0,0);
       if (data.notice||success) toast(data.notice||success);
     } catch (_) {
       if (controller!==current) return;
       const msg=current.signal.aborted?'请求超时，请刷新核对结果。':'无法连接管理服务，请检查服务器和网络。';
-      if (login) logout(msg); else toast(msg);
+      if (login) logout(msg); else onError(msg);
     } finally {
       clearTimeout(timer);
       if (current===controller) {
@@ -191,7 +197,10 @@
     if (active===view && !sub) return;
     leaving(()=>{
       active=view;
-      if (view==='records' && sub) {group=sub; filter=''; index=0}
+      if (view==='records' && sub) {
+        showingImpressions=sub==='impressions';
+        if (!showingImpressions && sub!=='list') {group=sub; filter=''; index=0}
+      }
       if (view==='profile' && sub) section=sub;
       render();
       window.scrollTo(0,0);
@@ -299,6 +308,17 @@
       const from=topic.source==='phone'?'手机探索':state.eventNames[topic.source];
       add(item,'small','muted',[topic.score+' 分',topic.count+' 次经历',from||'起始兴趣',
           topic.cooling?'稍后再聊':''].filter(Boolean).join(' · '));
+    }
+    if (Array.isArray(state.impressions)) {
+      const link=button(page,'card impression-link','',()=>go('records','impressions'));
+      link.id='impressions-link';
+      add(link,'span','impression-heart').append(icon('heart'));
+      const info=add(link,'span');
+      add(info,'strong','','对你的印象');
+      const tentative=state.impressions.filter(r=>r.kind==='inferred').length;
+      add(info,'small','',!p.remember?'长期记忆已关闭，仍可查看和修改。':
+        tentative?'有 '+tentative+' 条初步印象，看看我有没有理解错。':'从你喜欢的相处方式，到我们一起经历的小事。');
+      add(link,'span','strap',state.impressions.length+' 条').append(icon('right'));
     }
     if (state.screen?.status==='running' && state.screen.scope) {
       const running=state.screen, scope=running.scope;
@@ -488,7 +508,7 @@
     });
     const {form,finish}=editor();
     const auth=card(form,'行动权限');
-    toggle(auth,'remember','整理长期记忆','允许从对话、自主活动和看屏经历中提取长期记忆。');
+    toggle(auth,'remember','整理长期记忆','允许从对话、自主活动和看屏经历中提取长期记忆。关闭后不再使用对你的印象，仍可查看和修改。');
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
@@ -604,7 +624,126 @@
     text.maxLength=420; text.rows=5; text.placeholder='写下希望保留的内容，最多 420 字。';
     text.oninput=()=>{confirm.disabled=!text.value.trim()};
   }
+  function impressionMeta(parent,r) {
+    const meta=add(parent,'span','impression-meta');
+    const [type,glyph]=impressionTypes[r.category]||['其他','heart'];
+    add(meta,'span','strap',type).prepend(icon(glyph));
+    badge(meta,...(impressionKinds[r.kind]||impressionKinds.inferred));
+  }
+  function saveImpression(r) {
+    const cmd={op:'impression',category:r.category,title:r.title.trim(),text:r.text.trim()};
+    if (r.id) cmd.id=r.id;
+    close();
+    post(cmd,'已保存为你确认的印象',message=>editImpression({...cmd,kind:r.kind},message));
+  }
+  function editImpression(r={},error='') {
+    const confirm=openModal(r.id?'修改印象':'添加印象','确认并保存',()=>{
+      saveImpression({id:r.id,kind:r.kind,category:category.value,title:title.value,text:text.value.replace(/[\r\n\t]+/g,' ')});
+    });
+    if (error) add(body,'p','notice',error).setAttribute('role','alert');
+    if (!r.id && state.impressions.length>=24) add(body,'p','notice','已达 24 条上限。添加后会替换一条未确认的印象。');
+    const category=add(add(body,'label','','分类'),'select');
+    category.name='category';
+    for (const [id,[label]] of Object.entries(impressionTypes)) category.add(new Option(label,id));
+    category.value=r.category||'care';
+    function entry(name,label,limit,example) {
+      const box=add(body,'label');
+      const count=add(add(box,'span','row',label),'small');
+      const field=add(box,name==='text'?'textarea':'input');
+      field.name=name; field.value=r[name]||''; field.placeholder=example;
+      field.autocomplete='off'; field.required=true;
+      if (name==='text') field.rows=3;
+      field.oninput=()=>{
+        const length=Array.from(field.value.trim()).length;
+        count.textContent=length+' / '+limit+' 字';
+        count.classList.toggle('over-limit',length>limit);
+        field.setCustomValidity(length>limit?'请缩短到 '+limit+' 字以内。':length?'':'请填写'+label+'。');
+        confirm.disabled=!title.validity.valid||!text.validity.valid;
+      };
+      return field;
+    }
+    const title=entry('title','标题',24,'例如，心情不好时');
+    const text=entry('text','内容',120,'例如，我希望你先听我说完，再问我要不要一起想办法。');
+    title.oninput(); text.oninput();
+    add(body,'p','muted impression-hint',r.id && r.kind!=='manual'?
+      '保存后由你管理这条印象，原话摘录和依据次数会清除。':'保存后标为「你已确认」，由你管理。');
+    if (!error) title.focus({preventScroll:true});
+  }
+  function impressionDetails(r) {
+    openModal(r.title);
+    impressionMeta(body,r);
+    add(body,'p','detail',r.text);
+    const source=add(body,'div','impression-source');
+    const manual=r.kind==='manual';
+    add(source,'small','',[
+      (manual?'确认时间 ':'原话时间 ')+at(r.at,true)+'（本地时间）',
+      !manual && r.count>0 ? '聊天依据 '+r.count+' 次' : ''
+    ].filter(Boolean).join(' · '));
+    if (!manual && r.quote) {
+      add(source,'strong','','你的原话');
+      add(source,'blockquote','','“'+r.quote+'”');
+    }
+    add(body,'p','muted impression-hint',manual?'这条印象由你确认和管理。':
+      (r.kind==='stated'?'上面的内容由模型根据你的明确表达整理。':'这只是从聊天中推测的印象，可能理解错了。')+
+      '确认后由你管理，原话摘录和依据次数会清除。');
+    const actions=$('.modal-actions');
+    actions.replaceChildren();
+    button(actions,'plain impression-delete','删除',()=>ask('删除这条印象？','「'+r.title+'」将从印象中永久删除，无法撤销。',
+      '确认删除',()=>post({op:'delete',group:'impressions',id:r.id},'印象已删除'),true));
+    button(actions,manual?'btn primary':'btn','修改',()=>editImpression(r));
+    if (!manual) button(actions,'btn primary','确认无误',()=>saveImpression(r));
+  }
+  function impressions() {
+    const items=state.impressions;
+    const head=add(page,'div','card impression-head');
+    const lead=add(head,'div');
+    add(lead,'h2','','和你相处的点滴');
+    add(lead,'p','muted','「亲口说过」是对你原话的整理。「初步印象」是从聊天里猜的，可能会理解错。');
+    const create=button(head,'btn primary','添加印象',()=>editImpression(),'plus');
+    create.id='impression-add';
+    if (items.length>=24 && items.every(r=>r.kind==='manual')) {
+      create.disabled=true;
+      add(head,'div','notice','你已确认了 24 条印象。要添加新印象，请先删除一条。');
+    }
+    if (!state.settings.remember) {
+      const note=add(head,'div','notice','长期记忆已关闭。聊天时不会使用这些印象，你仍可查看和修改。');
+      button(note,'plain','安全控制',()=>go('safety')).append(icon('right'));
+    }
+    if (!items.length) {
+      empty(page,'还没有印象。可以先告诉我，你累的时候，希望我怎么陪你？');
+      return;
+    }
+    const pick=add(page,'div','impression-filters'), list=add(page,'div','impression-list');
+    function show(type) {
+      for (const b of pick.children) b.setAttribute('aria-pressed',String(b.dataset.type===type));
+      list.replaceChildren();
+      for (const r of items) {
+        if (type && r.category!==type) continue;
+        const item=button(list,'card impression-card','',()=>impressionDetails(r));
+        impressionMeta(item,r);
+        add(item,'strong','',r.title);
+        add(item,'span','impression-text',r.text);
+        if (r.kind!=='manual' && r.quote) add(item,'span','impression-quote','“'+r.quote+'”');
+        const foot=add(item,'span','row impression-foot');
+        add(foot,'time','',at(r.at));
+        add(foot,'span','strap',r.kind!=='manual' && r.count>0?'聊天依据 '+r.count+' 次':'查看详情').append(icon('right'));
+      }
+    }
+    button(pick,'','全部 '+items.length,()=>show('')).dataset.type='';
+    for (const [id,[label]] of Object.entries(impressionTypes)) {
+      if (items.some(r=>r.category===id)) button(pick,'',label,()=>show(id)).dataset.type=id;
+    }
+    show('');
+  }
   function records() {
+    if (Array.isArray(state.impressions)) {
+      const tabs=add(page,'div','tabs impression-tabs');
+      const list=button(tabs,'','记录列表',()=>{if (showingImpressions) go('records','list')});
+      const notes=button(tabs,'','对你的印象',()=>{if (!showingImpressions) go('records','impressions')},'heart');
+      notes.id='impressions-tab';
+      (showingImpressions?notes:list).setAttribute('aria-current','page');
+      if (showingImpressions) return impressions();
+    }
     const wrap=add(page,'section','card');
     const controls=add(wrap,'div','filters');
     const select=add(controls,'select');

@@ -211,6 +211,55 @@ progress::-moz-progress-bar {border-radius: 8px; background: #8375ef}
 .info p {color: var(--minor); font-size: 13px; margin-top: 5px}
 .record time {color: var(--minor); flex: none; font-size: 12px}
 .record .icon {width: 16px; color: var(--faint)}
+.impression-link, .impression-head {
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  text-align: left;
+  background: linear-gradient(112deg,#f0edff,#fff 62%,#fff6ed);
+  border-color: #e2ddf7;
+}
+.impression-heart {display: grid; place-items: center; width: 44px; height: 44px; flex: none; background: white; color: var(--accent); border-radius: 15px}
+.impression-heart .icon {width: 24px; height: 24px; fill: var(--soft)}
+.impression-link strong {font-size: 16px}
+.impression-link small, .impression-head .muted {display: block; font-size: 13px; margin-top: 5px; line-height: 1.65}
+.impression-link > .strap, .impression-foot .strap {color: var(--accent); gap: 3px; flex: none; margin-left: auto}
+.impression-head {flex-wrap: wrap; justify-content: space-between}
+.impression-head > div:first-child {flex: 1 1 280px}
+.impression-head h2 {font-size: 19px}
+.impression-head .notice {width: 100%; margin: 0}
+.impression-head .notice .plain {min-height: 28px; vertical-align: middle}
+.impression-filters {display: flex; flex-wrap: wrap; gap: 6px}
+.impression-filters button {color: var(--minor); font-size: 13px; min-height: 35px; padding: 6px 13px; border: 1px solid var(--line); border-radius: 20px; background: white}
+.impression-filters [aria-pressed=true] {color: #5547c3; border-color: #c7c0fa; background: var(--soft)}
+.impression-list {display: grid; gap: 16px; grid-template-columns: repeat(auto-fill,minmax(min(290px,100%),1fr))}
+.impression-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  text-align: left;
+  font-weight: 400;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  padding: 20px;
+}
+.impression-meta {display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap}
+.impression-meta .strap {font-size: 13px; color: var(--minor); gap: 7px}
+.impression-meta .icon {color: var(--accent); width: 17px; height: 17px}
+.impression-card strong {font-size: 17px; margin-top: 6px; line-height: 1.45}
+.impression-text {white-space: pre-wrap}
+.impression-quote, .impression-source blockquote {color: #595479; border-left: 3px solid #d4cffa; padding-left: 11px; margin: 4px 0 0}
+.impression-quote {overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px}
+.impression-foot {margin-top: auto; padding-top: 14px; font-size: 12px; color: var(--minor)}
+.impression-foot .icon {width: 15px; height: 15px}
+.impression-source {background: #f6f6fd; border-radius: 13px; padding: 14px 16px; line-height: 1.75}
+.impression-source strong {display: block; margin-top: 10px; font-size: 13px}
+.impression-source blockquote {white-space: pre-wrap; overflow-wrap: anywhere}
+.impression-hint {font-size: 13px}
+.impression-delete {margin-right: auto; padding-inline: 6px}
+.impression-delete, .over-limit {color: var(--danger)}
+#modal-body .notice:first-child {margin-top: 0}
 .empty {display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--minor); gap: 10px; min-height: 135px}
 .empty .icon {width: 28px; height: 28px; color: #a59ee2}
 .tabs {display: flex; padding: 4px; background: #eaeaf4; width: fit-content; gap: 4px; border-radius: 12px}
@@ -255,6 +304,9 @@ dialog .row h2 {word-break: break-word}
   .primary:enabled:hover {background: #5343cf}
   .danger:enabled:hover {background: #ffe7ea}
   .plain:enabled:hover, .record:enabled:hover strong {color: #4736c1}
+  .impression-card:enabled:hover, .impression-link:enabled:hover {border-color: #c0b9fa; box-shadow: 0 4px 14px #5044980c}
+  .impression-delete:enabled:hover {color: #9c2539; background: #fff4f5}
+  .impression-filters button:hover {color: var(--accent)}
 }
 @media (max-width:1080px) {
   aside {width: 181px; padding-inline: 12px}
@@ -317,6 +369,15 @@ dialog .row h2 {word-break: break-word}
   .record .badge {justify-self: start}
   .record time {text-align: right}
   .record .icon {grid-column: 3}
+  .impression-head, .impression-link {gap: 12px}
+  .impression-head .btn {width: 100%}
+  .impression-tabs button {padding-inline: 13px}
+  .impression-filters {gap: 5px}
+  .impression-filters button {padding-inline: 10px}
+  .impression-heart {width: 36px; height: 36px; border-radius: 12px}
+  .impression-link strong, .impression-card strong {font-size: 16px}
+  .impression-link small {font-size: 12px}
+  .impression-list {gap: 12px}
   dialog {padding: 19px}
 }
 @media (max-width:430px) {

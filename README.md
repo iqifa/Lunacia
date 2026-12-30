@@ -2,6 +2,8 @@
 
 [先读使用指南和真机验收清单](docs/guide-3.1.md) · [架构、接口和离线测试](docs/architecture-3.1.md)
 
+管理台新增 [对你的印象](cloud/README.md#对你的印象)。打开「记忆与记录」可以查看她记住的相处细节、原话和时间，确认、修正或删除她的理解。[查看模拟页面](docs/example-impressions.png)
+
 Lunacia 是一个单人使用的云端 AI 伙伴。Android 客户端负责对话、查看动态与日记、接收主动来信和处理操作申请。云端保存记忆、调用模型、安排自主活动。管理台可以调整性格、权限和预算，也可以暂停运行。
 
 [部署指南](docs/deploy-ubuntu.md) · [云端配置与数据说明](cloud/README.md) · [部署命令助手](docs/deploy-helper.html) · [离线动机模拟器](docs/motives.html) · [管理台预览](docs/example-topics.png)

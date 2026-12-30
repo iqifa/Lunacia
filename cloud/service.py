@@ -7,7 +7,7 @@ from mind import *
 from notebook import (chat_prompt, chat_result, name, prompt, save_result, reject_prompt,
                       reject_result, skip_writing, digest_memory, can_request)
 from gateway import encode
-import screen, thoughtlog, session_policy, curiosity
+import screen, thoughtlog, session_policy, curiosity, impressions
 
 class Store:
     def __init__(self,path,key):
@@ -37,7 +37,7 @@ class Store:
         self.db.close()
 
 DEVICE={"sync","chat","share","decision","book","remove_book","screen_start","screen_step","screen_stop","screen_lease"}
-ADMIN={"admin","settings","drives","wake","pause","delete","remember","reset","remove_book"}
+ADMIN={"admin","settings","drives","wake","pause","delete","remember","impression","reset","remove_book"}
 
 class Service:
     def __init__(self,store,api,clock=now,rng=None):
@@ -57,6 +57,7 @@ class Service:
         self.seq=time.time_ns()//1000
         self.s=store.read("life") or initial(clock())
         self.s.setdefault("workingThoughts",[])
+        self.s.setdefault("impressions",[])
         self.s.setdefault("screen",None)
         for record in self.s.get("driveLog",[]): record.setdefault("reason","")
         self.published=self.markers()
@@ -347,6 +348,9 @@ class Service:
                 r["asked"]=True
                 r["shared"]=r["shared"] or r["askable"]
                 notice="已分享这篇日记。" if r["shared"] else "这篇日记暂时想留给自己。"
+            elif op=="impression":
+                impressions.edit(s,c,t)
+                self.version+=1;notice="已保存对你的印象"
             elif op=="remember":
                 cat=c.get("category")
                 text=clean(c.get("text"),421)
@@ -357,10 +361,13 @@ class Service:
                 if group not in GROUPS: raise Fault("未知记录。")
                 rid=c.get("id");targets={x["id"] for x in s[group] if x["id"]==rid}
                 if not targets: raise Fault("记录不存在。",409)
+                if group=="impressions":
+                    impressions.block_pending(s,next(x["title"] for x in s[group] if x["id"]==rid))
                 s[group]=[x for x in s[group] if x["id"]!=rid]
                 if group=="requests" and (screen.running(s) or {}).get("requestId")==rid:
                     screen.finish(s,t,"申请已删除，结束看屏。")
                 if group=="messages":
+                    impressions.forget_source(s,rid)
                     s["pending"]=[x for x in s["pending"] if rid not in x["source"]]
                 current=s.get("screen")
                 if group=="activities" and current and current.get("recordId")==rid:

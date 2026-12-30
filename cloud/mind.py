@@ -33,7 +33,7 @@ SETTINGS = {**dict.fromkeys(("name","gender","age","personality","style","values
     "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60}
 RANGES = {"quietStart":(0,23),"quietEnd":(0,23),"minGap":(10,240),"maxGap":(10,720),
           "dailyCalls":(1,200),"dailyMessages":(0,10),"monthly":(1,10000),"baseCost":(0,10000)}
-GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests")
+GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests","impressions")
 CATEGORIES = ("user","self","shared","world","episode")
 NAMES = dict(read="继续阅读", web="查阅资料",create="自由创作",goal="推进愿望",associate="随机联想",journal="写日记",
              dream="梦境",rest="休息",contact="主动问候",phone="申请手机操作",compress="整理记忆",chat="聊天",
