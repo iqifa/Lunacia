@@ -3,9 +3,9 @@ package cn.qingyan.chat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Immutable details checked against both sync and approval responses. */
+/** Bind each one-tap approval to the request shown in the last device view. */
 final class PhoneAction {
-    final String id, kind, target, reason, description;
+    final String id, kind, target, reason;
     final long issued, expires;
 
     static PhoneAction read(JSONObject data, String id, String status, long now) throws Exception {
@@ -25,34 +25,27 @@ final class PhoneAction {
 
     private PhoneAction(JSONObject item) throws Exception {
         id = item.getString("id");
-        kind = item.getString("kind");
-        issued = item.getLong("at");
+        kind = item.optString("kind");
+        issued = item.optLong("at",-1);
         expires = item.getLong("expires");
         target = item.optString("target","");
-        reason = item.optString("reason","");
-        if (target.length() > 200 || reason.length() > 1000 || unsafe(target) || unsafe(reason))
+        reason = item.optString("reason",item.optString("text",""));
+        if (issued < 0 || target.length() > 200 || reason.length() > 1000 || unsafe(target) || unsafe(reason))
             throw invalid();
         switch (kind) {
             case "web_search":
                 if (!target.matches("[\\p{L}\\p{N}_ ·-]{2,80}") || target.trim().isEmpty())
                     throw invalid();
-                description = "将以下关键词交给手机搜索应用\n「" + target + "」";
                 break;
             case "alarms":
                 if (!target.isEmpty() && !"clock".equals(target)) throw invalid();
-                description = "打开闹钟编辑器，时间和保存由你决定";
                 break;
             case "screen_task":
                 if (reason.trim().isEmpty()) throw invalid();
-                description = "自主操控手机：" + (target.isEmpty() ? "自动识别应用" : "打开「" + target + "」");
                 break;
             case "open_app":
                 switch (target) {
-                    case "wechat": description = "打开微信"; break;
-                    case "bilibili": description = "打开哔哩哔哩"; break;
-                    case "maps": description = "打开已安装的地图应用"; break;
-                    case "browser": description = "打开浏览器"; break;
-                    case "clock": description = "打开手机闹钟列表"; break;
+                    case "wechat": case "bilibili": case "maps": case "browser": case "clock": break;
                     default: throw invalid();
                 }
                 break;
@@ -68,10 +61,34 @@ final class PhoneAction {
         return new StudyRemote.Problem("操作申请已失效、被更改或超出允许范围，请刷新查看。");
     }
 
-    void verify(PhoneAction approved, long approvedAt, int minutes) throws Exception {
-        if (minutes < 1 || minutes > 10 || !id.equals(approved.id) || !kind.equals(approved.kind)
+    static JSONObject decision(String id, String decision) throws Exception {
+        return new JSONObject().put("op","decision").put("id",id).put("decision",decision);
+    }
+
+    JSONObject approve() throws Exception {
+        if ("screen_task".equals(kind))
+            return new JSONObject().put("op","screen_start").put("requestId",id).put("approve",true);
+        return decision(id,"approve");
+    }
+
+    JSONObject verifyScreen(JSONObject data, long approvedAt, long now) throws Exception {
+        verify(read(data,id,"approved",now),approvedAt);
+        JSONObject screen = data.optJSONObject("screen");
+        String sessionId = data.optString("sessionId");
+        if (!"screen_task".equals(kind) || screen == null || !sessionId.matches("[a-f0-9]{32}")
+                || !sessionId.equals(screen.optString("sessionId")) || !id.equals(screen.optString("requestId"))
+                || !"running".equals(screen.optString("status")) || screen.optInt("round",-1) != 0
+                || !reason.equals(screen.optString("goal")) || !target.equals(screen.optString("target")))
+            throw invalid();
+        return screen;
+    }
+
+    void verify(PhoneAction approved, long approvedAt) throws Exception {
+        // The server sets the grant duration. Allow a small amount of clock skew.
+        long duration = "screen_task".equals(kind) ? ScreenGuard.DURATION_MS : 300_000L;
+        if (!id.equals(approved.id) || !kind.equals(approved.kind)
                 || !target.equals(approved.target) || !reason.equals(approved.reason)
-                || issued != approved.issued || approved.expires > approvedAt + minutes * 60_000L + 30_000L)
+                || issued != approved.issued || approved.expires > approvedAt + duration + 30_000L)
             throw invalid();
     }
 }

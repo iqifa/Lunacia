@@ -12,6 +12,17 @@ function Invoke-QingyanTool {
     & $File @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$File exited with code $LASTEXITCODE" }
 }
+# Use the locally unpacked tools when no SDK/JDK has been configured.
+$localTools = "$PSScriptRoot\build-local\tools"
+if (!$Jdk) {
+    $Jdk = Get-ChildItem -Directory -LiteralPath "$localTools\jdk17" -Filter 'jdk-17*' |
+        Where-Object { Test-Path -LiteralPath "$($_.FullName)\bin\javac.exe" } |
+        Select-Object -First 1 -ExpandProperty FullName
+}
+if (!$env:ANDROID_HOME) {
+    if (!$PSBoundParameters.ContainsKey('Platform')) { $Platform = "$localTools\platform-35_r02\android-35" }
+    if (!$PSBoundParameters.ContainsKey('Tools')) { $Tools = "$localTools\build-tools_r35_windows\android-15" }
+}
 $Jdk = (Resolve-Path -LiteralPath $Jdk).Path
 $Platform = (Resolve-Path -LiteralPath $Platform).Path
 $Tools = (Resolve-Path -LiteralPath $Tools).Path
@@ -29,7 +40,7 @@ if ($Preview) {
 }
 [IO.File]::WriteAllText("$build\AndroidManifest.xml",$definition,[Text.UTF8Encoding]::new($false))
 Invoke-QingyanTool "$Tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$build\res.zip")
-Invoke-QingyanTool "$Tools\aapt2.exe" @('link','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--version-code','3','--version-name','2.1.0','--manifest',"$build\AndroidManifest.xml",'-A',"$main\assets",'-o',"$build\raw.apk","$build\res.zip")
+Invoke-QingyanTool "$Tools\aapt2.exe" @('link','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--version-code','4','--version-name','3.0.0','--manifest',"$build\AndroidManifest.xml",'-A',"$main\assets",'-o',"$build\raw.apk","$build\res.zip")
 $sources=(Get-ChildItem -Recurse -LiteralPath "$main\java" -Filter '*.java').FullName
 $null=New-Item -ItemType Directory -Path "$build\classes","$build\dex"
 Invoke-QingyanTool "$bin\javac.exe" (@('-J-Duser.language=en','-encoding','UTF-8','-g:none','-source','8','-target','8','-bootclasspath',"$android;$Tools\core-lambda-stubs.jar",'-d',"$build\classes") + $sources)
@@ -48,7 +59,7 @@ if (!(Test-Path -LiteralPath $keyFile)) {
     [IO.File]::WriteAllText($passFile,[Convert]::ToBase64String($bytes),[Text.Encoding]::ASCII)
     Invoke-QingyanTool "$bin\keytool.exe" @('-genkeypair','-noprompt','-keystore',$keyFile,'-storetype','PKCS12','-storepass:file',$passFile,'-keypass:file',$passFile,'-alias','qingyan','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Qingyan Personal Build')
 }
-$apk=if ($Preview) { "$Destination\Qingyan-2.1-preview.apk" } else { "$Destination\Qingyan-2.1.apk" }
+$apk=if ($Preview) { "$Destination\Qingyan-3.0-preview.apk" } else { "$Destination\Qingyan-3.0.apk" }
 Invoke-QingyanTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'sign','--ks',$keyFile,'--ks-key-alias','qingyan','--ks-pass',"file:$passFile",'--v4-signing-enabled','false','--out',$apk,"$build\aligned.apk")
 Invoke-QingyanTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
 Invoke-QingyanTool "$Tools\zipalign.exe" @('-c','-p','4',$apk)

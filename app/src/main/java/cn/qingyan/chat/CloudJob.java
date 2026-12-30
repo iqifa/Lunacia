@@ -19,9 +19,10 @@ import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONObject;
 
-/** Explicit opt-in polling. This component cannot execute phone requests. */
+/** The periodic fallback and the live connection share one notification cursor. */
 public final class CloudJob extends JobService {
-    private static final String CHANNEL = "cloud_messages_v2";
+    private static final String CHANNEL = "cloud_messages_v3";
+    private static final String ONLINE = "cloud_online_v3";
     static final String OPEN = "cn.qingyan.chat.OPEN_CLOUD";
     private static final int ID = 2103;
     private volatile StudyRemote current;
@@ -35,11 +36,23 @@ public final class CloudJob extends JobService {
                 (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
     }
 
-    static void schedule(Context ctx) throws Exception {
-        NotificationChannel channel = new NotificationChannel(CHANNEL, "云端新消息",
-                NotificationManager.IMPORTANCE_DEFAULT);
+    private static void channels(Context ctx) {
+        NotificationManager manager = ctx.getSystemService(NotificationManager.class);
+        NotificationChannel channel = new NotificationChannel(CHANNEL,"她的消息与申请",
+                NotificationManager.IMPORTANCE_HIGH);
         channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
-        ctx.getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        manager.createNotificationChannel(channel);
+        NotificationChannel online = new NotificationChannel(ONLINE,"在线状态（可折叠隐藏图标）",
+                NotificationManager.IMPORTANCE_MIN);
+        online.setSound(null,null);
+        online.enableVibration(false);
+        online.enableLights(false);
+        online.setShowBadge(false);
+        manager.createNotificationChannel(online);
+    }
+
+    static void schedule(Context ctx) throws Exception {
+        channels(ctx);
         if (!allowed(ctx)) throw new StudyRemote.Problem("请在系统设置中允许轻言的云端新消息通知。");
         JobInfo job = new JobInfo.Builder(ID, new ComponentName(ctx, CloudJob.class))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
@@ -63,16 +76,9 @@ public final class CloudJob extends JobService {
         new Thread(() -> {
             try {
                 CloudProfile profile = CloudProfile.load(this);
-                if (profile == null || !profile.enabled || !allowed(this)) return;
-                JSONObject response = request.request(profile.origin,profile.token,new JSONObject().put("op","sync"));
-                if (response.optBoolean("quiet")) return;
-                synchronized (CloudProfile.class) {
-                    CloudProfile fresh = CloudProfile.load(this);
-                    if (current != request || !profile.matches(fresh) || !fresh.enabled
-                            || !allowed(this) || CloudProfile.newest(response) <= fresh.seen) return;
-                    notifyGeneric();
-                    CloudProfile.markSeen(this,fresh,response);
-                }
+                if (profile == null || !profile.enabled) return;
+                channels(this);
+                sync(this,profile,request);
             } catch (Exception ignored) {
                 // No retries or account details in notifications. Wait until the next scheduled poll.
             } finally {
@@ -94,18 +100,41 @@ public final class CloudJob extends JobService {
         return false;
     }
 
-    @SuppressLint("MissingPermission")
-    private void notifyGeneric() {
-        if (!allowed(this)) return;
-        Intent open = new Intent(this,MainActivity.class).setAction(OPEN)
+    private static PendingIntent openChat(Context ctx) {
+        Intent open = new Intent(ctx,MainActivity.class).setAction(OPEN)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent click = PendingIntent.getActivity(this,ID,open,
+        return PendingIntent.getActivity(ctx,ID,open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification notification = new Notification.Builder(this,CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("轻言")
-                .setContentText("有一条新消息，打开轻言查看。")
-                .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
-                .setContentIntent(click).build();
-        getSystemService(NotificationManager.class).notify(ID,notification);
+    }
+
+    static Notification online(Context ctx) {
+        channels(ctx);
+        return new Notification.Builder(ctx,ONLINE)
+                .setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("轻言 · 实时陪伴在线")
+                .setContentIntent(openChat(ctx)).setOnlyAlertOnce(true).setOngoing(true).build();
+    }
+
+    @SuppressLint("MissingPermission")
+    static void sync(Context ctx, CloudProfile profile, StudyRemote request) throws Exception {
+        if (CloudStreamService.visible() || request.cancelled() || !allowed(ctx)) return;
+        String session = Build.VERSION.SDK_INT >= 34 ? ScreenTaskService.sessionFor(profile) : null;
+        JSONObject response = request.request(profile.origin,profile.token,new JSONObject().put("op","sync"));
+        if (session != null) ScreenTaskService.reconcile(session,response);
+        CloudInbox inbox = new CloudInbox(response,System.currentTimeMillis());
+        if (!inbox.shouldNotify(profile.seen)) return;
+        synchronized (CloudProfile.class) {
+            CloudProfile fresh = CloudProfile.load(ctx);
+            if (request.cancelled() || CloudStreamService.visible() || !profile.matches(fresh) ||
+                    !fresh.enabled || !allowed(ctx) || !inbox.shouldNotify(fresh.seen)) return;
+            String text = inbox.pending > fresh.seen ? "有新的手机操控申请，点按查看。" : "收到她的新消息，点按查看。";
+            Notification notification = new Notification.Builder(ctx,CHANNEL)
+                    .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("轻言")
+                    .setContentText(text).setCategory(Notification.CATEGORY_MESSAGE)
+                    .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
+                    .setContentIntent(openChat(ctx)).build();
+            ctx.getSystemService(NotificationManager.class).notify(ID,notification);
+            CloudProfile.save(ctx,new CloudProfile(fresh.origin,fresh.token,true,inbox.newest));
+        }
     }
 }

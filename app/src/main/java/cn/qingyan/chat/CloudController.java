@@ -11,18 +11,16 @@ import android.os.Build;
 import android.provider.AlarmClock;
 import android.provider.OpenableColumns;
 import android.view.WindowManager;
-import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import java.io.InputStream;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
-/** Native boundary for a single cloud account. No provider API or chat history is accessible here. */
+/** Serializes device commands for one cloud account. Credentials never go back to the WebView. */
 final class CloudController {
     static final int PICK_BOOK = 371, NOTIFICATIONS = 372;
     interface Sink { void post(String json); }
@@ -30,25 +28,56 @@ final class CloudController {
     private final MainActivity activity;
     private final Sink sink;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean refreshQueued = new AtomicBoolean();
+    private final Runnable refresh = this::refresh;
     private volatile StudyRemote active;
     private volatile boolean closed, resumed, disconnecting;
     private volatile CloudProfile profile;
     private CloudProfile picking, requesting;
     private AlertDialog dialog;
+    private JSONObject requests = new JSONObject();
 
     CloudController(MainActivity activity, Sink sink) {
         this.activity = activity;
         this.sink = sink;
     }
 
-    void resume(boolean visible) { resumed = visible; }
+    void resume(boolean visible) {
+        resumed = visible;
+        if (Build.VERSION.SDK_INT >= 34)
+            ScreenTaskService.setListener(visible ? () -> reply("device",null,null,null) : null);
+        if (visible) {
+            CloudProfile current = profile;
+            CloudStreamService.foreground(activity,current,refresh);
+            if (current != null) {
+                reply("device",null,null,null);
+                if (current.enabled && !CloudJob.allowed(activity))
+                    run("device",() -> {
+                        setNotifications(require(current),false);
+                        reply("device",null,null,null);
+                    });
+                refresh();
+            }
+        } else CloudStreamService.background(refresh);
+    }
+
+    // Invalidation bursts need at most one queued sync behind the current operation.
+    private void refresh() {
+        if (closed || disconnecting || profile == null || !refreshQueued.compareAndSet(false,true)) return;
+        run("refresh",() -> {
+            refreshQueued.set(false);
+            if (profile != null && !disconnecting) sync("refresh",profile);
+        });
+    }
 
     void destroy() {
         closed = true;
+        CloudStreamService.background(refresh);
         if (dialog != null) dialog.dismiss();
         StudyRemote request = active;
         if (request != null) request.cancel();
-        worker.shutdownNow();
+        // An accepted grant still needs a stop/revoke if the activity went away before launch.
+        worker.shutdown();
     }
 
     private void reply(String action, String error, JSONObject data, String notice) {
@@ -57,7 +86,10 @@ final class CloudController {
             CloudProfile p = profile;
             JSONObject msg = new JSONObject().put("type","cloud").put("action",action)
                     .put("connected",p != null).put("origin",p == null ? "" : p.origin)
-                    .put("enabled",p != null && p.enabled).put("ok",error == null);
+                    .put("enabled",p != null && p.enabled).put("ok",error == null)
+                    .put("screenSupported",Build.VERSION.SDK_INT >= 34)
+                    .put("screenConnected",Build.VERSION.SDK_INT >= 34 && ScreenTaskService.connected())
+                    .put("screenRunning",Build.VERSION.SDK_INT >= 34 && ScreenTaskService.running());
             if (error != null) msg.put("error",error);
             if (data != null) msg.put("data",data);
             if (notice != null) msg.put("notice",notice);
@@ -69,7 +101,7 @@ final class CloudController {
         if (closed) return;
         try {
             worker.execute(() -> {
-                if (closed) return;
+                if (closed && !"disconnect".equals(action)) return;
                 try { task.run(); }
                 catch (Exception e) { reply(action,StudyRemote.friendly(e),null,null); }
             });
@@ -112,8 +144,10 @@ final class CloudController {
 
     private void complete(String action, CloudProfile p, JSONObject data, String notice) throws Exception {
         require(p);
+        requests = new JSONObject().put("requests",data.optJSONArray("requests"));
         if (resumed) {
-            CloudProfile.markSeen(activity,p,data);
+            try { profile = CloudProfile.markSeen(activity,p,data); }
+            catch (Exception e) { notice = "已同步，但未能保存提醒进度。"; }
             CloudJob.clear(activity);
         }
         reply(action,null,data,notice);
@@ -122,8 +156,13 @@ final class CloudController {
     /** Rebuild each permitted command. Never forward a whole WebView event. */
     void handle(JSONObject cmd) {
         String action = cmd.optString("action");
+        if ("screen_stop".equals(action)) {
+            stopScreen(cmd.optString("sessionId"));
+            return;
+        }
         if ("disconnect".equals(action)) {
             disconnecting = true;
+            if (Build.VERSION.SDK_INT >= 34) ScreenTaskService.stop("已断开云端连接。");
             StudyRemote request = active;
             if (request != null) request.cancel();
         }
@@ -131,24 +170,29 @@ final class CloudController {
             if ("disconnect".equals(action)) {
                 try {
                     synchronized (CloudProfile.class) {
-                        CloudJob.disable(activity);
                         CloudProfile.save(activity,null);
                         profile = null;
+                        requests = new JSONObject();
+                        CloudJob.disable(activity);
                     }
+                    CloudStreamService.update(activity,null);
                 } finally { disconnecting = false; }
                 reply(action,null,null,"已断开设备连接。云端数据仍保留。");
                 return;
             }
-            profile = CloudProfile.load(activity);
             if ("status".equals(action)) {
+                profile = CloudProfile.load(activity);
                 if (profile != null && profile.enabled && !CloudJob.allowed(activity)) {
                     setNotifications(profile,false);
                 }
-                reply(action,null,null,null);
-                if (profile != null) {
-                    CloudProfile p = profile;
-                    run("sync",() -> sync(require(p)));
+                String notice = null;
+                if (profile != null && profile.enabled) {
+                    try { CloudJob.schedule(activity); }
+                    catch (Exception e) { notice = StudyRemote.friendly(e); }
                 }
+                CloudStreamService.update(activity,profile);
+                reply(action,null,null,notice);
+                if (profile != null) run("sync",() -> sync("sync",require(null)));
                 return;
             }
             if ("connect".equals(action)) {
@@ -158,7 +202,7 @@ final class CloudController {
             CloudProfile p = require(null);
             String id = cmd.optString("id");
             switch (action) {
-                case "sync": sync(p); break;
+                case "sync": sync(action,p); break;
                 case "chat":
                     String text = cmd.optString("text").trim();
                     String nonce = cmd.optString("nonce");
@@ -169,7 +213,7 @@ final class CloudController {
                 case "share":
                     complete(action,p,call(p,op("share").put("id",identifier(id))),null);
                     break;
-                case "decision": decision(p, identifier(id),cmd.optString("decision")); break;
+                case "decision": decision(p,identifier(id),cmd.optString("decision"),cmd.optString("reason")); break;
                 case "remove_book":
                     complete(action,p,call(p,op("remove_book")),null);
                     break;
@@ -185,8 +229,11 @@ final class CloudController {
         return id;
     }
 
-    private void sync(CloudProfile p) throws Exception {
-        complete("sync",p,call(p,op("sync")),null);
+    private void sync(String action, CloudProfile p) throws Exception {
+        String session = Build.VERSION.SDK_INT >= 34 ? ScreenTaskService.sessionFor(p) : null;
+        JSONObject data = call(p,op("sync"));
+        if (session != null) ScreenTaskService.reconcile(session,data);
+        complete(action,p,data,null);
     }
 
     private void connect(JSONObject cmd) throws Exception {
@@ -194,17 +241,21 @@ final class CloudController {
         String token = cmd.optString("token").trim();
         if (token.isEmpty() && profile != null && origin.equals(profile.origin)) token = profile.token;
         CloudProfile candidate = new CloudProfile(origin,token,false,0);
+        if (!candidate.matches(profile) && Build.VERSION.SDK_INT >= 34 && ScreenTaskService.running())
+            throw error("请先停止操控，再更换连接。");
         JSONObject response = call(candidate,op("sync"));
         if (closed || disconnecting) throw error("已停止连接。");
         synchronized (CloudProfile.class) {
-            boolean same = candidate.matches(profile);
-            CloudProfile next = new CloudProfile(origin,token,same && profile.enabled,
-                    Math.max(CloudProfile.newest(response),same ? profile.seen : 0));
+            CloudProfile latest = profile == null ? null : CloudProfile.load(activity);
+            boolean same = candidate.matches(latest);
+            CloudProfile next = new CloudProfile(origin,token,same && latest.enabled,
+                    Math.max(CloudProfile.newest(response),same ? latest.seen : 0));
             CloudProfile.save(activity,next);
             profile = next;
             if (!same) CloudJob.disable(activity);
         }
-        reply("connect",null,response,"已连接云端。");
+        CloudStreamService.update(activity,profile);
+        complete("connect",profile,response,"已连接云端。");
     }
 
     private void notifications(CloudProfile p, boolean enable) throws Exception {
@@ -229,24 +280,27 @@ final class CloudController {
     }
 
     private void finishNotifications(CloudProfile p, boolean enable) throws Exception {
-        setNotifications(p,enable);
-        reply("notify",null,null,enable ? "已启用后台新消息提醒。" : "已关闭后台同步和通知。");
+        boolean started = setNotifications(p,enable);
+        String notice = !enable ? "已关闭后台连接与消息提醒。" : started ? "已开启后台实时连接与消息提醒。"
+                : "系统暂时限制了后台实时连接，已保留定期同步。";
+        reply("notify",null,null,notice);
     }
 
-    private void setNotifications(CloudProfile p, boolean enable) throws Exception {
+    private boolean setNotifications(CloudProfile p, boolean enable) throws Exception {
         synchronized (CloudProfile.class) {
             CloudProfile latest = CloudProfile.load(activity);
             if (!p.matches(latest)) throw error("云端配置已更改，请重试。");
             CloudProfile updated = new CloudProfile(p.origin,p.token,enable,latest.seen);
             if (enable) CloudJob.schedule(activity);
-            else CloudJob.disable(activity);
             try { CloudProfile.save(activity,updated); }
             catch (Exception failure) {
                 if (enable) CloudJob.disable(activity);
                 throw failure;
             }
             profile = updated;
+            if (!enable) CloudJob.disable(activity);
         }
+        return CloudStreamService.update(activity,profile);
     }
 
     @SuppressWarnings("deprecation")
@@ -304,157 +358,110 @@ final class CloudController {
         confirm.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    private static JSONObject choice(String id, String decision, int minutes) throws Exception {
-        return op("decision").put("id",id).put("decision",decision).put("minutes",minutes);
-    }
-
-    private void decision(CloudProfile p, String id, String decision) throws Exception {
-        if ("reject".equals(decision) || "revoke".equals(decision)) {
-            complete("decision",p,call(p,choice(id,decision,1)),null);
+    private void decision(CloudProfile p, String id, String choice, String reason) throws Exception {
+        if ("reject".equals(choice) || "revoke".equals(choice)) {
+            JSONObject cmd = PhoneAction.decision(id,choice);
+            if ("reject".equals(choice)) cmd.put("reason",reason.trim());
+            complete("decision",p,call(p,cmd),null);
             return;
         }
-        if (!"approve".equals(decision)) throw PhoneAction.invalid();
-        JSONObject sync = call(p,op("sync"));
-        PhoneAction action = PhoneAction.read(sync,id,"pending",System.currentTimeMillis());
-        ui("decision",() -> {
-            int[] durations = {1,5,10};
-            int[] selected = {1};
-            AlertDialog.Builder builder = new AlertDialog.Builder(activity);
-            ScrollView scroll = new ScrollView(builder.getContext());
-            LinearLayout panel = new LinearLayout(builder.getContext());
-            int pad = Math.round(20 * activity.getResources().getDisplayMetrics().density);
-            panel.setPadding(pad,pad/2,pad,0);
-            panel.setOrientation(LinearLayout.VERTICAL);
-            scroll.addView(panel);
-            TextView detail = new TextView(builder.getContext());
-            detail.setTextSize(16);
-            detail.setText(action.description + "\n\n任务与理由：" + action.reason
-                    + "\n\n授权有效期");
-            panel.addView(detail);
-            RadioGroup choices = new RadioGroup(builder.getContext());
-            panel.addView(choices);
-            for (int duration : durations) {
-                RadioButton option = new RadioButton(builder.getContext());
-                option.setId(android.view.View.generateViewId());
-                option.setText(duration + " 分钟");
-                option.setFilterTouchesWhenObscured(true);
-                option.setOnCheckedChangeListener((button,checked) -> { if (checked) selected[0]=duration; });
-                choices.addView(option);
-                if (duration == 5) { selected[0] = 5; option.setChecked(true); }
-            }
-            AlertDialog confirm = builder.setTitle("允许这次操作？").setView(scroll)
-                    .setNegativeButton("取消",(d,w) -> reply("decision","未授权。",null,null))
-                    .setPositiveButton("仅允许这一次",(d,w) -> run("decision",() -> approve(p,action,selected[0])))
-                    .create();
-            show(confirm,"decision");
-        });
+        if (!"approve".equals(choice) || !visible()) throw PhoneAction.invalid();
+        long now = System.currentTimeMillis();
+        PhoneAction action = PhoneAction.read(requests,id,"pending",now);
+        if ("screen_task".equals(action.kind)) {
+            if (Build.VERSION.SDK_INT < 34) throw error("屏幕操控需要 Android 14 或更高版本。");
+            if (!ScreenTaskService.connected())
+                throw error("请在系统无障碍设置中开启「轻言屏幕操控」，再点同意。");
+            if (ScreenTaskService.running()) throw error("请先停止当前的屏幕操控。");
+            startScreen(p,action,now);
+        } else openLegacy(p,action,now);
     }
 
-    private void approve(CloudProfile p, PhoneAction action, int minutes) throws Exception {
-        require(p);
-        long now = System.currentTimeMillis();
-        if (!visible() || action.expires <= now) throw PhoneAction.invalid();
-        long deadline = android.os.SystemClock.elapsedRealtime() + minutes * 60_000L;
-        JSONObject response = call(p,choice(action.id,"approve",minutes));
+    // Serialize launch with the worker's other operations. Never wait on the UI thread.
+    private boolean launchIfVisible(CloudProfile p, long expires, Callable<Boolean> task) {
+        FutureTask<Boolean> launch = new FutureTask<>(() -> visible() && activity.hasWindowFocus()
+                && p.matches(profile) && System.currentTimeMillis() < expires && task.call());
+        activity.runOnUiThread(launch);
+        try { return launch.get(); }
+        catch (Exception unavailable) { return false; }
+    }
+
+    private void startScreen(CloudProfile p, PhoneAction action, long now) throws Exception {
+        // Keep the response even on activity teardown so we can close the session by ID.
+        JSONObject response = StudyRemote.call(p.origin,p.token,action.approve());
+        boolean started = false;
+        try {
+            JSONObject screen = action.verifyScreen(response,now,System.currentTimeMillis());
+            started = launchIfVisible(p,now + ScreenGuard.DURATION_MS,() -> ScreenTaskService.beginCloud(
+                    activity,p.origin,p.token,screen.getString("sessionId"),
+                    screen.getString("goal"),screen.optString("target"),refresh));
+        } finally {
+            if (!started) {
+                String reason = "屏幕操控未能启动，请确认轻言在前台且无障碍服务已连接。";
+                String session = response.optString("sessionId");
+                JSONObject stop = session.isEmpty() ? PhoneAction.decision(action.id,"revoke")
+                        : stopCommand(session,reason);
+                StudyRemote.call(p.origin,p.token,stop);
+                refresh();
+            }
+        }
+        if (!started) throw error("无法启动屏幕操控，已结束会话。请检查无障碍设置。");
+        complete("decision",p,response,null);
+    }
+
+    private static JSONObject stopCommand(String sessionId, String reason) throws Exception {
+        return op("screen_stop").put("sessionId",identifier(sessionId)).put("reason",reason);
+    }
+
+    // Emergency stop must not wait for a chat, book upload or screen inference.
+    private void stopScreen(String sessionId) {
+        String reason = "用户在对话中停止操控。";
+        if (Build.VERSION.SDK_INT >= 34 && ScreenTaskService.stop(reason)) {
+            reply("screen_stop",null,null,"已停止操控。");
+            return;
+        }
+        CloudProfile p = profile;
+        if (sessionId.isEmpty() || p == null) {
+            reply("screen_stop",null,null,null);
+            refresh();
+            return;
+        }
+        new Thread(() -> {
+            String failure = null;
+            try { StudyRemote.call(p.origin,p.token,stopCommand(sessionId,reason)); }
+            catch (Exception e) { failure = StudyRemote.friendly(e); }
+            if (p.matches(profile)) {
+                reply("screen_stop",failure,null,failure == null ? "已停止操控。" : null);
+                refresh();
+            }
+        },"cloud-stop").start();
+    }
+
+    private void openLegacy(CloudProfile p, PhoneAction action, long now) throws Exception {
+        JSONObject response = StudyRemote.call(p.origin,p.token,action.approve());
         PhoneAction approved;
         try {
             approved = PhoneAction.read(response,action.id,"approved",System.currentTimeMillis());
-            action.verify(approved,now,minutes);
+            action.verify(approved,now);
         } catch (Exception invalid) {
-            try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
+            StudyRemote.call(p.origin,p.token,PhoneAction.decision(action.id,"revoke"));
+            refresh();
             throw PhoneAction.invalid();
         }
-        boolean wantAuto = "screen_task".equals(approved.kind)
-                || ("open_app".equals(approved.kind) && Build.VERSION.SDK_INT >= 34 && ScreenTaskService.connected());
-        if (wantAuto) {
-            if (Build.VERSION.SDK_INT < 34) {
-                try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
-                throw error("自主操控屏幕需要 Android 14 或更高版本。");
-            }
-            if (!ScreenTaskService.connected()) {
-                try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
-                throw error("请先在「屏幕任务」中开启「轻言屏幕任务」无障碍服务。");
-            }
-            ScreenTaskActivity.Model vision;
-            try { vision = ScreenTaskActivity.readModel(activity,true); }
-            catch (Exception e) { vision = null; }
-            if (vision == null) {
-                if ("screen_task".equals(approved.kind)) {
-                    try { call(p,choice(action.id,"revoke",1)); } catch (Exception ignored) { }
-                    throw error("请先在首页配置一个支持看图的视觉模型。");
-                }
-                wantAuto = false;
-            }
-            if (wantAuto) {
-                final ScreenTaskActivity.Model chosen = vision;
-                final String goal = approved.reason.isEmpty() ? ("打开" + approved.target) : approved.reason;
-                activity.runOnUiThread(() -> {
-                    boolean started = false;
-                    String failReason = "";
-                    if (visible() && p.matches(profile) && System.currentTimeMillis() < approved.expires
-                            && android.os.SystemClock.elapsedRealtime() < deadline) {
-                        try {
-                            Intent targetIntent = null;
-                            if ("open_app".equals(approved.kind)) {
-                                try { targetIntent = intent(approved); } catch (Exception ignored) { }
-                            }
-                            if (targetIntent == null) targetIntent = ScreenTaskService.resolveLaunch(activity,approved.target);
-                            if (targetIntent == null) targetIntent = ScreenTaskService.resolveLaunch(activity,goal);
-                            String pkg = targetIntent != null && targetIntent.getPackage() != null
-                                    ? targetIntent.getPackage() : "";
-                            android.util.Log.i("QingyanScreen","Cloud starting screen task kind=" + approved.kind
-                                    + " target=" + approved.target + " resolvedPkg=" + pkg);
-                            ScreenTaskService.begin(activity,targetIntent,pkg,goal,true,
-                                    chosen.protocol,chosen.url,chosen.key,chosen.name,
-                                    (resultText, ok) -> run("decision",() -> {
-                                        require(p);
-                                        JSONObject cmd = choice(action.id,"done",minutes)
-                                                .put("result",resultText == null ? "" : resultText);
-                                        complete("decision",p,call(p,cmd),null);
-                                    }));
-                            started = true;
-                        } catch (Exception e) {
-                            failReason = e.getClass().getSimpleName() + ": " + e.getMessage();
-                            android.util.Log.e("QingyanScreen","Cloud start failed",e);
-                        }
-                    } else {
-                        failReason = "activity not visible or grant expired";
-                        android.util.Log.w("QingyanScreen","Cloud start skipped: " + failReason);
-                    }
-                    if (!started) {
-                        final String detail = failReason;
-                        run("decision",() -> {
-                            require(p);
-                            JSONObject updated = call(p,choice(action.id,"revoke",minutes));
-                            complete("decision",p,updated,"无法启动屏幕操控任务（" + detail + "），请确认无障碍已连接。");
-                        });
-                    }
-                });
-                return;
-            }
-        }
-        activity.runOnUiThread(() -> {
-            boolean started = false;
-            if (visible() && p.matches(profile) && System.currentTimeMillis() < approved.expires
-                    && android.os.SystemClock.elapsedRealtime() < deadline) {
-                try {
-                    activity.startActivity(intent(approved));
-                    started = true;
-                } catch (Exception ignored) { /* Missing app, unsupported intent, or device restriction. */ }
-            }
-            boolean launched = started;
-            run("decision",() -> {
-                require(p);
-                JSONObject updated;
-                try { updated = call(p,choice(action.id,launched ? "done" : "revoke",minutes)); }
-                catch (Exception e) {
-                    throw error(launched ? "已打开，但云端状态未更新。请刷新，勿重复执行。"
-                            : "未打开目标，云端状态未更新。请刷新并撤销授权。");
-                }
-                complete("decision",p,updated,launched ? "已打开目标，后续操作由你完成。"
-                        : "未打开目标，已撤销授权。请确认应用已安装且轻言在前台。");
-            });
+        boolean launched = launchIfVisible(p,approved.expires,() -> {
+            activity.startActivity(intent(approved));
+            return true;
         });
+        JSONObject command = PhoneAction.decision(action.id,launched ? "done" : "revoke");
+        if (launched) command.put("result","已打开目标，后续操作由你完成。");
+        JSONObject updated;
+        try { updated = StudyRemote.call(p.origin,p.token,command); }
+        catch (Exception e) {
+            throw error(launched ? "已打开，但云端状态未更新。请刷新，勿重复执行。"
+                    : "未打开目标，云端状态未更新。请刷新并撤销授权。");
+        }
+        complete("decision",p,updated,launched ? "已打开目标，后续操作由你完成。"
+                : "未打开目标，已撤销授权。请确认应用已安装且轻言在前台。");
     }
 
     private Intent launch(String... packages) throws Exception {

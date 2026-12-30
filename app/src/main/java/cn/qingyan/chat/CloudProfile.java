@@ -1,10 +1,9 @@
 package cn.qingyan.chat;
 
 import android.content.Context;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** One encrypted device credential and notification cursor, separate from local providers. */
+/** Keep the existing encrypted credential and notification cursor across upgrades. */
 final class CloudProfile {
     private static final String SLOT = "cloud_device_v2";
     final String origin, token;
@@ -38,28 +37,17 @@ final class CloudProfile {
     }
 
     static long newest(JSONObject response) {
-        JSONArray messages = response.optJSONArray("messages");
-        long latest = 0;
-        for (int i=0; messages != null && i<messages.length(); i++) {
-            JSONObject row = messages.optJSONObject(i);
-            if (row != null && row.optBoolean("proactive") && "assistant".equals(row.optString("role")))
-                latest = Math.max(latest,row.optLong("at"));
-        }
-        JSONArray requests = response.optJSONArray("requests");
-        for (int i=0; requests != null && i<requests.length(); i++) {
-            JSONObject row = requests.optJSONObject(i);
-            if (row != null && "pending".equals(row.optString("status"))
-                    && row.optLong("expires") > System.currentTimeMillis())
-                latest = Math.max(latest,row.optLong("at"));
-        }
-        return latest;
+        return new CloudInbox(response,System.currentTimeMillis()).newest;
     }
 
-    static synchronized void markSeen(Context ctx, CloudProfile expected, JSONObject response) throws Exception {
+    static synchronized CloudProfile markSeen(Context ctx, CloudProfile expected, JSONObject response) throws Exception {
         long latest = newest(response);
-        if (latest <= expected.seen) return;
+        if (latest <= expected.seen) return expected;
         CloudProfile current = load(ctx);
-        if (expected.matches(current) && current.seen < latest)
-            save(ctx, new CloudProfile(current.origin,current.token,current.enabled,latest));
+        if (!expected.matches(current)) return expected;
+        if (current.seen >= latest) return current;
+        CloudProfile updated = new CloudProfile(current.origin,current.token,current.enabled,latest);
+        save(ctx,updated);
+        return updated;
     }
 }

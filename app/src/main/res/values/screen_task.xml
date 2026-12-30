@@ -1,5 +1,5 @@
 <resources>
     <bool name="window_capture_supported">false</bool>
-    <string name="screen_task_label">轻言屏幕任务</string>
-    <string name="screen_task_description">允许轻言读取屏幕并自主打开应用、点击、输入、滚动和返回，完成你的任务。运行中点右上角红色按钮可随时停止。</string>
+    <string name="screen_task_label">轻言屏幕操控</string>
+    <string name="screen_task_description">同意聊天中的操控申请后，轻言会将截图和控件信息发送至你连接的云端，并按云端指令打开应用、点击、输入、滚动或返回。你可以在顶部气泡中回复或确认，点右上角的停止按钮可随时结束操控。</string>
 </resources>

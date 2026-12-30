@@ -11,6 +11,7 @@ import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -25,23 +26,16 @@ import android.widget.Toast;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Only the bundled document is allowed. Local chat and cloud requests use separate native clients. */
+/** The bundled document receives cloud snapshots over a single origin-bound message port. */
 public final class MainActivity extends Activity {
     private static final String ORIGIN = "https://appassets.androidplatform.net";
-    private final ExecutorService state = Executors.newSingleThreadExecutor();
-    private final ExecutorService network = Executors.newFixedThreadPool(2);
     private FrameLayout root;
     private WebView web;
     private WebMessagePort port;
     private CloudController cloud;
-    private ChatBook book;
-    private volatile ChatClient current;
     private volatile boolean closed;
 
     private String asset(String name) throws Exception {
@@ -100,6 +94,7 @@ public final class MainActivity extends Activity {
         colors();
         web.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         web.setSaveEnabled(false);
+        web.setFilterTouchesWhenObscured(true);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -125,8 +120,7 @@ public final class MainActivity extends Activity {
                     @Override public void onMessage(WebMessagePort source, WebMessage event) {
                         if (closed || event.getData() == null) return;
                         String data = event.getData();
-                        if (data.length() > 2000000) return;
-                        state.execute(() -> dispatch(data));
+                        if (data.length() <= 1_200_000) dispatch(data);
                     }
                 });
                 view.postWebMessage(new WebMessage("qingyan", new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
@@ -174,95 +168,33 @@ public final class MainActivity extends Activity {
     }
 
     private void dispatch(String data) {
-        if (closed) return;
-        String op = "";
         try {
             JSONObject cmd = new JSONObject(data);
-            op = cmd.getString("op");
-            if ("screenTask".equals(op)) {
-                // This opens an empty native form only. Web content cannot grant consent or supply a task.
-                runOnUiThread(() -> {
-                    if (!closed && hasWindowFocus() && !isFinishing())
-                        startActivity(new Intent(this,ScreenTaskActivity.class));
-                });
-                return;
+            switch (cmd.getString("op")) {
+                case "cloud": cloud.handle(cmd); break;
+                case "copy": copy(cmd.getString("text")); break;
+                case "exit": moveTaskToBack(true); break;
+                case "accessibility": openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); break;
+                case "notifications":
+                    openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
+                    break;
+                case "battery": openSettings(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); break;
             }
-            if ("cloud".equals(op)) { cloud.handle(cmd); return; }
-            String id = cmd.optString("id");
-            if ("copy".equals(op)) { copy(cmd.getString("text")); return; }
-            if ("exit".equals(op)) { runOnUiThread(() -> moveTaskToBack(true)); return; }
-            if ("cancel".equals(op)) {
-                ChatClient task = current;
-                if (task != null) {
-                    current = null;
-                    task.cancel();
-                    send("stopped","已停止生成");
-                }
-                return;
-            }
-            if (current != null) { send("toast","请先停止生成"); return; }
-            if (book == null) book = new ChatBook(new Vault(this),new JSONArray(asset("providers.json")));
-            switch (op) {
-                case "load": break;
-                case "select": book.select(id); break;
-                case "configure": book.configure(cmd); break;
-                case "forget": book.forget(id); break;
-                case "clear": book.clear(id); break;
-                case "ask": start(book.request(id,cmd.getString("text"))); return;
-                default: return;
-            }
-            post(book.snapshot().put("action",op).toString());
-        } catch (Exception e) {
-            String msg = e instanceof ChatBook.InputError ? e.getMessage() : "无法读写本机加密数据，请检查设备存储或重启应用。";
-            send("ask".equals(op) ? "failed" : "error",msg);
+        } catch (JSONException invalid) {
+            send("toast","无法读取操作，请重试。");
         }
     }
 
-    private void start(ChatBook.Request req) {
-        ChatClient task = new ChatClient();
-        current = task;
-        network.execute(() -> {
-            StringBuilder answer = new StringBuilder();
-            StringBuilder pending = new StringBuilder();
-            long[] last = {0};
-            String error = "";
+    private void openSettings(Intent intent) {
+        if (!hasWindowFocus() || isFinishing()) return;
+        try { startActivity(intent); }
+        catch (RuntimeException unavailable) {
             try {
-                task.run(req.protocol,req.url,req.key,req.model,req.messages,delta -> {
-                    answer.append(delta);
-                    pending.append(delta);
-                    long now = android.os.SystemClock.uptimeMillis();
-                    if (now-last[0] >= 40) {
-                        chunk(task,pending.toString());
-                        pending.setLength(0);
-                        last[0] = now;
-                    }
-                });
-            } catch (Exception e) { error = ChatClient.friendly(e); }
-            if (pending.length() > 0) chunk(task,pending.toString());
-            String failure = error;
-            if (!closed && task == current) enqueue(() -> {
-                if (task != current || closed) return;
-                current = null;
-                if (!failure.isEmpty()) { send("failed",failure); return; }
-                try {
-                    book.commit(req,answer.toString(),task.getReasoning());
-                    send("done","");
-                } catch (Exception e) {
-                    send("failed","回复未保存，未加入下次对话。请检查本机存储。");
-                }
-            });
-        });
-    }
-
-    private void enqueue(Runnable action) {
-        try { state.execute(action); }
-        catch (java.util.concurrent.RejectedExecutionException e) { if (!closed) throw e; }
-    }
-
-    private void chunk(ChatClient task,String delta) {
-        if (!closed && task == current) enqueue(() -> {
-            if (current == task && !closed) send("delta",delta);
-        });
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package",getPackageName(),null)));
+            } catch (RuntimeException ignored) { send("toast","请在系统设置中搜索轻言。"); }
+        }
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -271,6 +203,7 @@ public final class MainActivity extends Activity {
         send("theme",dark() ? "dark" : "light");
     }
 
+    @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
         if (port == null) super.onBackPressed();
         else send("back","");
@@ -310,10 +243,6 @@ public final class MainActivity extends Activity {
     @Override public void onDestroy() {
         closed = true;
         cloud.destroy();
-        ChatClient task = current;
-        if (task != null) task.cancel();
-        state.shutdownNow();
-        network.shutdownNow();
         if (port != null) port.close();
         root.removeView(web);
         web.destroy();
