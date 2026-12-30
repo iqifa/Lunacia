@@ -2,6 +2,10 @@
 
 [先读使用指南和真机验收清单](docs/guide-3.1.md) · [架构、接口和离线测试](docs/architecture-3.1.md)
 
+[记忆工作台与服务器更新步骤](docs/memory-desk.md) · [短期记忆预览](docs/example-desk-window.png) · [工作进度预览](docs/example-desk-work.png)
+
+打开管理台的「记忆工作台」，可以修改对话摘要、她正在做的事以及要持续留意的事项。默认保留 3 份详细摘要，第 4 份写入时，最早的一份会压缩到近期记忆。
+
 从「记忆与记录 → 五层记忆」查看近期对话、长期记忆、核心记忆和她逐渐形成的自我与关系认识。支持本地语义检索、情感与回忆强化、睡眠整理。[升级与使用](docs/memory-layers.md) · [管理台模拟预览](docs/example-memory-layers.png)
 
 管理台新增 [对你的印象](cloud/README.md#对你的印象)。打开「记忆与记录」可以查看她记住的相处细节、原话和时间，确认、修正或删除她的理解。[查看模拟页面](docs/example-impressions.png)

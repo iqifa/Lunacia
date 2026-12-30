@@ -35,7 +35,7 @@
     boundary:['相处边界','guard'],moment:['共同回忆','star']};
   const impressionKinds = {inferred:['初步印象','warn'],stated:['亲口说过','violet'],manual:['你已确认','good']};
   const layerTypes = {
-    working:['工作','chat','最近 10 条对话，最新的在前。删除这里的消息也会删除聊天原文。'],
+    working:['即时','chat','最近 12 条消息，最新的在前。删除这里的消息也会删除聊天原文。'],
     short:['短期','clock','最近几天的片段，保留 3 天。'],
     long:['长期','records','长期保留的经历和知识。打开一条记忆，可以将它设为核心。'],
     core:['核心','star','最多保护 40 条，其中自动选出的最多 12 条。移出后回到长期记忆。'],
@@ -44,7 +44,9 @@
   const states = {pending:'待审批', approved:'已批准', denied:'已拒绝', rejected:'已拒绝', expired:'已过期',
     done:'已完成', executed:'已执行', revoked:'已撤销', failed:'失败', consumed:'已使用'};
   const tabs = {home:['运行总览','总览','home'], profile:['性格与动机','设定','sliders'],
-    records:['记忆与记录','记录','records'], schedule:['自动调度','调度','clock'], safety:['安全控制','安全','guard']};
+    desk:['记忆工作台','记忆','layers'],records:['记忆与记录','记录','records'], schedule:['自动调度','调度','clock'], safety:['安全控制','安全','guard']};
+  const deskView={group:'window',query:'',index:0,status:'all'};
+  function pickDesk(group) {Object.assign(deskView,{group,query:'',index:0,status:'all'})}
   let state = null, token = '', controller = null, active = 'home', dirty = false, section = 'drives',
       group = 'activities', filter = '', index = 0, recordView = 'list', toastTimer;
   const layerView={id:'long',query:'',index:0};
@@ -105,6 +107,7 @@
   }
   function close() {
     dialog.close();
+    dialog.classList.remove('desk-dialog');
     body.replaceChildren();
     $('#modal-title').textContent='';
     $('.modal-actions').replaceChildren();
@@ -128,6 +131,7 @@
     else fn();
   }
   function logout(message='') {
+    pickDesk('window');
     if (controller) controller.abort();
     controller=null;
     state=null;
@@ -150,7 +154,7 @@
     $('#app').classList.remove('waiting');
     page.inert=false;
   }
-  async function post(command,success,onError=toast) {
+  async function post(command,success,onError=toast,after=null) {
     if (controller) return;
     const login=!state, current=new AbortController();
     controller=current;
@@ -186,6 +190,7 @@
         return;
       }
       state=data;
+      if (after) after();
       dirty=false;
       $('#login').hidden=true;
       $('#app').hidden=false;
@@ -212,6 +217,7 @@
     if (active===view && !sub) return;
     leaving(()=>{
       active=view;
+      if (view==='desk' && sub) pickDesk(sub);
       if (view==='records' && sub) {
         if (['list','layers','impressions'].includes(sub)) recordView=sub;
         else {recordView='list';group=sub;filter='';index=0}
@@ -227,7 +233,7 @@
     $('#title').textContent=tabs[active][0];
     $('#subtitle').textContent=({
       home:'更新于 '+at(Date.now()),profile:'自由设定，随时调整',records:'查看不会改变已读状态',
-      schedule:'按服务器时区运行',safety:'权限、暂停与数据管理'
+      desk:'整理近期对话，跟进她手上的事',schedule:'按服务器时区运行',safety:'权限、暂停与数据管理'
     })[active];
     document.querySelectorAll('nav button').forEach(b=>{
       if (b.dataset.view===active) b.setAttribute('aria-current','page');
@@ -240,7 +246,7 @@
     $('#warning').hidden=!message;
     $('#warning').textContent=message;
     page.replaceChildren();
-    ({home,profile,records,schedule,safety})[active]();
+    ({home,profile,records,desk,schedule,safety})[active]();
   }
   function radar(parent) {
     const data=Object.entries(names);
@@ -502,6 +508,15 @@
     field(hours,'quietStart','开始时间（时）','number',0,23);
     field(hours,'quietEnd','结束时间（时）','number',0,23);
     toggle(night,'dream','生成梦境','夜间可以基于已有记录生成梦境，可能产生模型费用。');
+    if (state.continuity) {
+      const memory=card(form,'短期记忆','查看摘要',()=>go('desk','window'));
+      const controls=add(memory,'div','fields');
+      field(controls,'summaryTurns','每份摘要的对话轮数','number',3,10,'3 至 10 轮，每轮包含一问一答。');
+      field(controls,'summaryIdle','空闲多久后整理（小时）','number',1,24,'1 至 24 小时，未满一批也会整理。');
+      field(controls,'summaryWindow','窗口内的详细摘要数','number',1,5,'1 至 5 份，超出后压缩最早的一份。');
+      field(controls,'recentLimit','近期记忆容量','number',5,40,'5 至 40 条，优先保留已置顶的内容。');
+      add(memory,'p','notice','调低容量会立即压缩或移出超出上限的旧条目。摘要整理使用自主调用额度。');
+    }
     const budget=card(form,'预算与限额');
     const fields=add(budget,'div','fields');
     field(fields,'monthly','每月预算（元）','number',1,10000,'总预算包含固定开销。');
@@ -524,7 +539,7 @@
     const {form,finish}=editor();
     const auth=card(form,'行动权限');
     toggle(auth,'remember','整理长期记忆',state.memoryLayers?
-      '从对话和经历中整理记忆。关闭会清空短期记忆和待整理的对话片段。已有的长期、核心记忆与印象仍可管理，聊天时不再使用。':
+      '关闭会清空 72 小时片段和待整理队列。摘要、工作记忆、持续关注和既有长期记录仍可管理，关闭期间不参与记忆检索或关注问候。':
       '允许从对话、自主活动和看屏经历中提取长期记忆。关闭后不再使用对你的印象，仍可查看和修改。');
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
@@ -598,7 +613,7 @@
       const notice=type==='requests'?'删除后，尚未执行的申请会失效。':
         type==='messages'?'将永久删除这条聊天原文，并移除直接关联的记录。此操作无法撤销。':
         type==='shortTerm'?'这条短期记忆、对应的待整理片段和睡眠整理时直接转存的原话将删除。聊天原文会保留。':
-        type==='memories'&&r.privateEpisode?'这条睡眠整理保存的原话、关联的短期记忆和待整理片段将删除。聊天原文会保留。':
+        type==='memories'&&r.privateEpisode?'单独保留的原话、关联的短期记忆和待整理片段将删除。聊天原文会保留。':
         '所选记录和直接关联的记忆、愿望及人格变化将永久删除，此操作无法撤销。';
       ask('删除这条记录？',notice,'确认删除',()=>post({op:'delete',group:type,id:r.id},'记录已删除'),true);
     },true);
@@ -621,6 +636,8 @@
     if (type==='shortTerm') {
       meta.classList.add('memory-meta');
       add(meta,'small','','情感强度 '+emotion(r));
+      const clip=state.continuity?.clips.find(x=>x.id===r.id);
+      if (clip) button($('.modal-actions'),'btn primary','编辑片段',()=>deskEditor('clips',clip));
     }
     if (type==='requests') {
       if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
@@ -656,7 +673,7 @@
     return Number.isFinite(r.emotion)?Math.round(r.emotion*100)+'%':'—';
   }
   function coreSource(r) {
-    return r.coreReason==='manual'?'手动设为核心':r.coreReason==='sleep'?'睡眠整理选为核心':'核心记忆';
+    return r.coreReason==='manual'?'手动设为核心':r.coreReason==='sleep'?'睡眠整理选为核心':r.coreReason==='depth'?'深刻事件':'核心记忆';
   }
   function empty(parent,text) {
     const box=add(parent,'div','empty');
@@ -867,6 +884,7 @@
       add(intro,'h2','',label+(id==='identity'?'':'记忆'));
       add(intro,'p','muted',help);
       if (id==='long') button(head,'plain','添加记忆',memory,'plus').id='layer-add';
+      if (id==='working' || id==='short') button(head,'plain',id==='working'?'工作记忆':'查看摘要',()=>go('desk',id==='working'?'work':'window'),'right');
       const search=add(head,'input');
       search.type='search';search.autocomplete='off';search.placeholder='搜索这一层';
       search.setAttribute('aria-label',search.placeholder);
@@ -888,6 +906,282 @@
       list();
     }
     display();
+  }
+  const deskNames={window:'摘要窗口',recent:'近期记忆',clips:'对话片段',work:'工作记忆',watch:'持续关注'};
+  const deskStatus={active:'进行中',paused:'已暂停',done:'已完成',cancelled:'已取消'};
+  const workKinds={task:'待办',goal:'目标',question:'未决问题',promise:'承诺',book:'阅读'};
+  function deskDate(ms) {
+    if (!ms) return '';
+    const d=new Date(ms);
+    return [d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-')+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+  }
+  function deskAge(ms) {
+    const gap=Math.max(0,state.continuity.now-ms);
+    if (gap<60000) return '刚刚';
+    if (gap<3600000) return Math.floor(gap/60000)+' 分钟前';
+    if (gap<86400000) return Math.floor(gap/3600000)+' 小时前';
+    return Math.floor(gap/86400000)+' 天前';
+  }
+  function deskState(x) {
+    if (x.status!=='active') return x.status;
+    if (x.expiresAt && x.expiresAt<=state.continuity.now) return 'expired';
+    if (x.startsAt>state.continuity.now) return 'later';
+    return 'active';
+  }
+  function deskSend(group,x,patch,err=toast,done=null) {
+    const cmd={op:'continuity',group,action:x.id?'save':'create',patch};
+    if (x.id) Object.assign(cmd,{id:x.id,rev:x.rev});
+    return post(cmd,'已保存',err,done);
+  }
+  function deskDelete(group,x) {
+    const msg=group==='clips'?'删除这个片段及对应的待整理内容。聊天原文仍会保留。':
+      x.thoughtId?'此条工作记忆和关联的未完成愿望将一起移除。':
+      group==='watch'?'此项将从持续关注里移除，也不再触发主动询问。':
+      group==='work'?'这项工作及进度将从工作记忆里移除。':
+      '只移除这份摘要。聊天原文、独立保留的重要事件和其他记忆不受影响。';
+    ask('删除这条'+deskNames[group]+'？',msg,'确认删除',()=>
+      post({op:'continuity',action:'delete',group,id:x.id,rev:x.rev},'已删除'),true);
+  }
+  function deskEditor(group,x={}) {
+    const isWork=group==='work',isWatch=group==='watch',isTask=isWork||isWatch,isClip=group==='clips';
+    const form=el('form','desk-form'),error=el('p','desk-error'),controls={};
+    form.autocomplete='off';
+    error.hidden=true;error.setAttribute('role','alert');
+    function feedback(msg) {
+      error.textContent=msg;error.hidden=false;
+      body.scrollTop=0;
+    }
+    function submit() {
+      if (controller||!form.reportValidity()) return;
+      const patch={};
+      for (const [key,f] of Object.entries(controls)) {
+        let value=f.type==='checkbox'?f.checked:f.type==='number'||key==='priority'?Number(f.value):f.value.trim();
+        if (f.type==='datetime-local') {
+          if (x.id && f.value===deskDate(x[key])) continue;
+          value=f.value?new Date(f.value).getTime():0;
+          if (value && deskDate(value)!==f.value) return feedback('请检查日期和时间。');
+        }
+        if (x.id && value===x[key]) continue;
+        patch[key]=value;
+      }
+      if (!Object.keys(patch).length) return close();
+      if (group==='window' && 'text' in patch && !('brief' in patch) && x.brief)
+        patch.brief='';
+      confirm.disabled=true;
+      deskSend(group,x,patch,msg=>{confirm.disabled=false;feedback(msg)},close);
+    }
+    const confirm=openModal((x.id?'编辑':'添加')+deskNames[group],'保存',submit);
+    dialog.classList.add('desk-dialog');
+    if (x.id) {
+      const del=button($('.modal-actions'),'btn danger desk-remove','删除',()=>deskDelete(group,x));
+      $('.modal-actions').prepend(del);
+    }
+    body.append(error,form);
+    form.onsubmit=e=>{e.preventDefault();submit()};
+    function field(key,label,type,options,defaultValue='',full=true) {
+      const wrap=add(form,'label','desk-field'+(full?' desk-wide':''));
+      const f=el(['select','textarea'].includes(type)?type:'input');
+      if (f.tagName==='INPUT') f.type=type;
+      f.name=key;controls[key]=f;
+      if (type==='checkbox') {
+        f.checked=x[key]??defaultValue;
+        wrap.classList.add('desk-check');wrap.append(f,document.createTextNode(label));
+      } else {
+        add(wrap,'span','',label);wrap.append(f);
+        if (type==='select') {
+          for (const [k,v] of Object.entries(options)) f.add(new Option(v,k));
+        } else if (type==='number') {
+          f.min=options[0];f.max=options[1];f.step=1;f.required=true;
+        } else if (type==='datetime-local') {
+          f.min='1970-01-02T00:00';f.max='2099-12-31T23:59';
+        } else {
+          f.maxLength=options;
+          if (type==='textarea') f.rows=3;
+        }
+        f.value=type==='datetime-local'?deskDate(x[key]??defaultValue):x[key]??defaultValue;
+      }
+      return f;
+    }
+    function note(message,cls='') {return add(form,'p','desk-wide desk-help '+cls,message)}
+    if (x.id) {
+      const origin={chat:'由对话整理',manual:'后台添加',read:'阅读记录',self:'自主愿望',local:'本地摘录'};
+      note((origin[x.origin]||'对话片段')+' · '+at(x.at,true)+(x.edited?' · 已由你修改':''));
+    }
+    if (isTask) {
+      field('title','主题','text',64).required=true;
+      field('status','状态','select',deskStatus,'active',false);
+      field('priority','优先级','select',{1:'1 · 低',2:'2 · 较低',3:'3 · 一般',4:'4 · 较高',5:'5 · 最高'},3,false);
+      if (isWork) field('kind','事项类型','select',workKinds,'task');
+      field('text',isWork?'目标与背景':'她需要留意什么','textarea',360).placeholder=isWork?'想做的事，以及为什么想做':'关注的原因、合适的回应方式';
+      if (isWork) {
+        field('progress','当前进度','textarea',240).placeholder='填入已确认的进展';
+        field('next','下一步','textarea',240).placeholder='留空表示暂时没有安排';
+        if (x.bookId) note('手动修改进度或下一步后，这两项将由你维护。暂停这条记录不会关闭阅读权限。');
+        if (x.thoughtId) note('与她的未完成愿望关联。暂停或结束后，不再自动推进这个愿望。');
+      } else {
+        field('startsAt','开始关注','datetime-local',null,0,false);
+        field('expiresAt','结束关注','datetime-local',null,0,false);
+        note('时间按当前设备的本地时区显示。留空表示立即开始或长期关注。');
+        field('outreach','允许就此事主动问我','checkbox',null,false);
+        field('dueAt','最早询问时间','datetime-local',null,0,false);
+        field('cooldown','再次询问间隔（小时）','number',[1,720],24,false);
+        const limit=()=>{controls.dueAt.required=controls.outreach.checked};
+        controls.outreach.onchange=limit;limit();
+        const enabled=state.settings.auto&&state.settings.contact&&state.settings.remember&&!state.paused&&state.settings.dailyMessages>0;
+        note((enabled?'自动运行与主动消息已开启。':'当前缺少主动联系条件。')+'到时她可以选择是否开口，仍受免打扰和发送上限限制。'+
+          (x.lastAsked?'上次询问于 '+at(x.lastAsked,true)+'。':''));
+      }
+      if (x.proof) note((x.origin==='chat'?'记录依据　':'关联记录　')+x.proof,'desk-proof');
+    } else if (isClip) {
+      field('text',x.queued?'待整理的用户内容':'片段内容','textarea',x.queued?540:200).required=true;
+      if (x.queued) field('assistant','待整理的回复','textarea',200);
+      note(x.queued?'修改会同步到待整理队列。聊天原文保持不变。':'编辑只作用于这条 72 小时片段。修改已整理的内容，请同时查看对应摘要。');
+      if (x.weights) {
+        const w=x.weights;
+        note('记忆深度 '+x.depth+' / 100　模型 '+w.model+' · 情感 '+w.emotion+' · 个人关联 '+w.personal+
+          ' · 成长 '+w.growth+' · 影响 '+w.impact+' · 重复 '+w.repeat+(x.explicit?'。明确要求记住的内容至少为 81 分。':'。'));
+      }
+    } else {
+      const date=field('at','对话时间（本地）','datetime-local',null,state.continuity.now);
+      date.required=true; date.max=deskDate(Date.now()+60000);
+      const text=field('text',group==='window'?'详细摘要（最多 300 字）':'近期记忆（最多 150 字）','textarea',group==='window'?300:150);
+      text.required=true;text.rows=5;
+      if (group==='window') {
+        const short=field('brief','移出窗口后的简版（最多 150 字）','textarea',150);
+        short.placeholder='留空时根据详细摘要自动缩短';
+        note('修改正文后会重新缩短。想保留特定细节，可以一起修改简版。');
+      }
+    }
+    if (!isClip) field('pinned',isTask?'优先放入对话背景':'置顶，移入近期记忆后优先保留','checkbox',null,false);
+    body.scrollTop=0;
+  }
+  function desk() {
+    const data=state.continuity,p=state.settings;
+    if (!data) return empty(page,'服务器暂不支持记忆工作台。');
+    const group=deskView.group;
+    const short=!['work','watch'].includes(group);
+    const top=add(page,'div','desk-top');
+    const counts=g=>data[g].filter(x=>deskState(x)==='active').length;
+    function jump(key) {pickDesk(key);render()}
+    for (const [key,glyph,title,sub] of [
+      ['window','clock','短期记忆',data.window.length+' / '+p.summaryWindow+' 份摘要'],
+      ['work','records','工作记忆',counts('work')+' 项进行中'],
+      ['watch','heart','持续关注',counts('watch')+' 项关注中']]) {
+      const b=button(top,'desk-tab','',()=>jump(key));
+      b.dataset.desk=key;b.setAttribute('aria-pressed',String((short?'window':group)===key));
+      add(b,'span','desk-glyph').append(icon(glyph));
+      const caption=add(b,'span');
+      add(caption,'strong','',title);add(caption,'small','',sub);
+    }
+    if (!p.remember) add(page,'p','notice','记忆整理已关闭。仍可在这里查看和修改，聊天时不调用这些记忆。');
+    const panel=add(page,'section','card desk-panel');
+    if (short) {
+      const bar=add(panel,'div','desk-sub');
+      for (const key of ['window','recent','clips']) {
+        const b=button(bar,'',deskNames[key],()=>jump(key));
+        b.dataset.sub=key;b.setAttribute('aria-pressed',String(key===group));
+        add(b,'span','',data[key].length);
+      }
+    }
+    const head=add(panel,'div','desk-head');
+    const caption=add(head,'div');
+    if (short) {
+      const lead=add(caption,'h2','');
+      lead.append(icon(group==='clips'?'chat':'layers'));
+      lead.append(document.createTextNode(group==='window'?'最近的对话':group==='recent'?'压缩后的对话':'最近 72 小时与待整理内容'));
+    } else add(caption,'h2','',group==='work'?'目标与进度':'需要留意的事');
+    const desc={
+      window:'每 '+p.summaryTurns+' 轮整理一份。第 '+(p.summaryWindow+1)+' 份写入时，最早的一份会缩短并移入近期记忆。',
+      recent:'最多保留 '+p.recentLimit+' 份，聊天时按话题取用。置顶可以优先保留。',
+      clips:'点开修改片段或待整理的对话。原始聊天记录单独保留。',
+      work:'优先参考置顶和高优先级的事项。暂停、结束的事项会退出当前对话背景。',
+      watch:'开始后会在聊天中留意。只有允许主动询问的事项，才会安排单独的问候。'};
+    add(caption,'p','muted',desc[group]);
+    if (group!=='clips') button(head,'btn primary',short?'添加记忆':group==='work'?'添加工作':'添加关注',()=>deskEditor(group),'plus').id='desk-add';
+    if (short && state.memoryNotice) add(panel,'p','notice',state.memoryNotice);
+    const tools=add(panel,'div','desk-tools');
+    if (short) {
+      const stat=button(tools,'desk-pending','',()=>jump('clips'));
+      stat.append(icon('clock'),document.createTextNode((state.pendingTurns||0)+' 轮待整理'));
+      if (data.ready) badge(stat,data.ready+' 轮可整理','good');
+      button(tools,'plain','整理设置',()=>go('schedule'),'sliders');
+    } else {
+      const select=add(tools,'select');
+      select.setAttribute('aria-label','筛选事项状态');
+      const filters={all:'全部状态',...deskStatus};
+      if (group==='watch') Object.assign(filters,{later:'未开始',expired:'已到期'});
+      for (const [k,v] of Object.entries(filters)) select.add(new Option(v,k));
+      select.value=deskView.status;
+      select.onchange=()=>{deskView.status=select.value;deskView.index=0;list()};
+    }
+    const search=add(tools,'input');
+    search.type='search';search.placeholder='搜索'+deskNames[group];search.autocomplete='off';search.value=deskView.query;
+    search.setAttribute('aria-label',search.placeholder);
+    search.oninput=()=>{deskView.query=search.value;deskView.index=0;list()};
+    const results=add(panel,'div','desk-list');
+    function list() {
+      results.replaceChildren();
+      const query=deskView.query.trim().toLocaleLowerCase();
+      const rows=data[group].filter(x=>(deskView.status==='all'||deskState(x)===deskView.status)&&
+        (!query||[x.title,x.text,x.brief,x.progress,x.next,x.assistant,x.proof].some(v=>String(v||'').toLocaleLowerCase().includes(query))));
+      if (!short) rows.sort((a,b)=>Number(deskState(b)==='active')-Number(deskState(a)==='active')||
+        Number(b.pinned)-Number(a.pinned)||b.priority-a.priority||b.updated-a.updated);
+      else if (group==='recent') rows.sort((a,b)=>Number(b.pinned)-Number(a.pinned));
+      const pages=Math.ceil(rows.length/8);
+      const pos=deskView.index=Math.max(0,Math.min(deskView.index,pages-1));
+      if (!rows.length) empty(results,query||deskView.status!=='all'?'没有匹配的记录':{
+        window:'还没有摘要。聊满一批，或空闲 '+p.summaryIdle+' 小时后会整理。',recent:'摘要移出窗口后会出现在这里。',
+        clips:'近期没有可整理的片段。',work:'还没有正在跟进的事。可以添加一个目标，或从聊天和阅读中积累。',
+        watch:'暂时没有关注事项。可以添加想让她留意的事。'}[group]);
+      for (const x of rows.slice(pos*8,(pos+1)*8)) {
+        const entry=add(results,'article','desk-entry'+(short?' desk-short':''));
+        const meta=add(entry,'div','desk-meta');
+        const edit=()=>deskEditor(group,x);
+        if (short) {
+          const time=add(meta,'time','',at(x.startAt||x.at));
+          if (x.startAt && Math.floor(x.startAt/60000)!==Math.floor(x.at/60000))
+            time.textContent+=' – '+(deskDate(x.startAt).slice(0,10)===deskDate(x.at).slice(0,10)?deskDate(x.at).slice(-5):at(x.at));
+          time.title=at(x.at,true);
+          if (x.turns) badge(meta,x.turns+' 轮','violet');
+          if (x.queued) badge(meta,'待整理','warn');
+          if (x.depth>=61) badge(meta,'深度 '+x.depth,'warn');
+          if (x.origin==='local') badge(meta,'本地摘录');
+          if (x.edited) badge(meta,'已修改');
+          if (x.pinned) badge(meta,'已置顶','violet');
+        } else {
+          const status=deskState(x);
+          badge(meta,({...deskStatus,expired:'已到期',later:'未开始'})[status],status==='active'?'good':'');
+          if (group==='work') badge(meta,workKinds[x.kind],'violet');
+          else badge(meta,x.outreach?'允许主动问候':'仅聊天时留意',x.outreach?'warn':'violet');
+          if (x.pinned) badge(meta,'已置顶','violet');
+          add(meta,'small','','优先级 '+x.priority);
+        }
+        add(meta,'small','desk-time',deskAge(short?x.at:x.updated||x.at));
+        const show=button(entry,'desk-read','',edit);
+        if (!short) add(show,'strong','',x.title);
+        if (x.text && x.text!==x.title) add(show,'span','',x.text);
+        if (group==='work') {
+          if (x.progress) add(show,'span','desk-progress','进度　'+x.progress);
+          if (x.next) add(show,'span','desk-next','下一步　'+x.next);
+        }
+        if (group==='watch') {
+          const times=[];
+          for (const [k,label] of [['startsAt','开始'],['dueAt','最早询问'],['expiresAt','结束'],['lastAsked','上次询问']])
+            if (x[k]) times.push(label+' '+at(x[k]));
+          if (times.length) add(show,'span','desk-next',times.join('　'));
+        }
+        const actions=add(entry,'div','desk-actions');
+        if (!short && data.focus.includes(x.id)) add(actions,'span','desk-focus','当前关注');
+        if (!short) {
+          const done=x.status==='done';
+          if (!['expired','cancelled'].includes(deskState(x))) button(actions,'plain',done?'重新开启':'标记完成',
+            ()=>deskSend(group,x,{status:done?'active':'done'}));
+        }
+        button(actions,'plain desk-edit','编辑',edit).setAttribute('aria-label','编辑'+(short?at(x.at):x.title));
+      }
+      pagination(results,pos,pages,next=>{deskView.index=next;list()});
+    }
+    list();
   }
   function records() {
     if (Array.isArray(state.impressions)||state.memoryLayers) {

@@ -355,6 +355,119 @@ dialog .row h2 {word-break: break-word}
 #modal-body > * + * {margin-top: 14px}
 #modal-body .detail {white-space: pre-wrap; font-size: 15px; line-height: 1.85; overflow-wrap: anywhere}
 .modal-actions {justify-content: flex-end; padding-top: 20px}
+/* Private memory desk */
+.desk-top {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.desk-tab {display:flex;justify-content:flex-start;gap:14px;border:1px solid var(--line);text-align:left;
+  background:white;padding:18px 22px;border-radius:17px;box-shadow:var(--shadow)}
+.desk-tab strong,.desk-tab small {display:block}
+.desk-tab strong {font-size:16px;font-weight:650}
+.desk-tab small {font-weight:450;color:var(--minor);margin-top:4px}
+.desk-glyph {display:grid;place-items:center;width:44px;height:44px;background:var(--soft);color:var(--accent);border-radius:14px}
+.desk-glyph .icon {width:22px;height:22px}
+.desk-tab:nth-child(2) .desk-glyph {background:#e3f6ef;color:#1e846b}
+.desk-tab:nth-child(3) .desk-glyph {background:#ffedf1;color:#b95574}
+.desk-tab[aria-pressed=true] {color:white;background:var(--accent);border-color:var(--accent);box-shadow:0 4px 12px #594ace26}
+.desk-tab[aria-pressed=true] .desk-glyph {color:white;background:#ffffff26}
+.desk-tab[aria-pressed=true] small {color:#f0edff}
+.desk-sub,.desk-head,.desk-tools,.desk-meta,.desk-actions,.desk-head h2 {display:flex;align-items:center}
+.desk-sub {gap:26px;border-bottom:1px solid var(--line);margin:-4px 0 21px}
+.desk-sub button {border-radius:0;color:var(--minor);padding:5px 1px 14px;border-bottom:2px solid transparent}
+.desk-sub button[aria-pressed=true] {color:var(--accent);border-color:currentColor;font-weight:650}
+.desk-sub button span {padding:1px 7px;border-radius:15px;background:var(--background);font-size:12px}
+.desk-sub button[aria-pressed=true] span {background:var(--soft)}
+.desk-head {gap:12px;justify-content:space-between}
+.desk-head h2 {gap:7px}
+.desk-head .icon {color:var(--accent)}
+.desk-head .btn {flex-shrink:0}
+.desk-head .btn .icon {color:inherit}
+.desk-head p {font-size:13px;margin-top:5px}
+.desk-tools {margin:16px 0 2px;gap:15px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.desk-tools input[type=search] {margin:0 0 0 auto;max-width:230px;font-size:13px}
+.desk-tools select {width:auto;max-width:45%;margin:0;font-size:13px}
+.desk-pending {font-size:13px;color:var(--minor)}
+.desk-pending .icon,.desk-tools .plain .icon {width:16px;height:16px}
+.desk-entry {position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;row-gap:7px;
+  padding:19px 0 17px;border-bottom:1px solid var(--line)}
+.desk-entry:last-child {border-bottom:0;padding-bottom:3px}
+.desk-meta {grid-column:1/-1;gap:7px;flex-wrap:wrap;color:var(--minor)}
+.desk-meta time {color:#474c68;font-weight:600;font-size:13px}
+.desk-meta .desk-time {margin-left:auto}
+.desk-read {display:grid;gap:4px;align-self:start;justify-content:stretch;min-width:0;overflow-wrap:anywhere;
+  font-size:14px;line-height:1.8;text-align:left;font-weight:400;color:#393e56}
+.desk-read > span {white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.desk-read strong {font-weight:650;font-size:16px;color:var(--ink)}
+.desk-progress,.desk-next {font-size:13px;color:#545b73}
+.desk-read .desk-next {color:#6252be}
+.desk-actions {gap:15px;align-self:end;margin-left:18px}
+.desk-actions .plain:not(.desk-edit) {color:var(--minor)}
+.desk-edit {padding:4px 12px;min-height:33px;background:#f5f4ff}
+.desk-focus {color:var(--safe);font-size:12px;white-space:nowrap}
+.desk-focus::before {content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:#3baa8a;vertical-align:2px;margin-right:5px}
+.desk-short {padding-left:24px}
+.desk-short::before {content:'';position:absolute;left:4px;top:29px;border-radius:50%;height:7px;width:7px;background:#8276ed;box-shadow:0 0 0 4px #f0eeff}
+.desk-short:not(:last-of-type)::after {content:'';position:absolute;left:7px;top:44px;bottom:-21px;width:1px;background:#e4e0f9}
+.desk-dialog {width:min(600px,94vw)}
+.desk-dialog #modal-body {max-height:min(65vh,calc(84vh - 160px));padding:3px 6px 4px 2px}
+.desk-form {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px 16px}
+.desk-field {font-size:13px;min-width:0}
+.desk-field input,.desk-field textarea,.desk-field select {font-weight:400;font-size:14px}
+.desk-field textarea {min-height:68px;line-height:1.65}
+.desk-field input[type=datetime-local] {max-width:100%;font-size:13px}
+.desk-wide {grid-column:1/-1}
+.desk-check {display:flex;align-items:center;gap:9px;cursor:pointer;min-height:34px;font-size:14px}
+.desk-check input {width:18px;height:18px;accent-color:var(--accent);appearance:auto;flex-shrink:0}
+.desk-help {color:var(--minor);font-size:12px;line-height:1.7}
+.desk-proof {background:var(--background);border-radius:10px;padding:11px 12px}
+.desk-error {color:var(--danger);background:#fff0f1;padding:9px 12px;border-radius:10px}
+.desk-remove {margin-right:auto}
+@media(max-width:1000px) {
+  .desk-tab {padding:14px;gap:11px}
+  .desk-glyph {width:36px;height:36px;border-radius:10px}
+  .desk-actions {gap:10px}
+}
+@media(max-width:740px) {
+  .desk-top {gap:7px}
+  .desk-tab {justify-content:center;flex-direction:column;gap:6px;text-align:center;padding:13px 2px;border-radius:13px}
+  .desk-tab strong {font-size:14px}
+  .desk-tab small {font-size:11px;margin-top:3px}
+  .desk-glyph {width:30px;height:30px}
+  .desk-glyph .icon {height:17px;width:17px}
+  .desk-sub {justify-content:space-between;gap:4px;margin:0 0 15px}
+  .desk-sub button {font-size:13px;gap:4px;padding:4px 0 12px}
+  .desk-sub button span {font-size:11px;padding:1px 5px}
+  .desk-head {flex-wrap:wrap;gap:9px}
+  .desk-head p {font-size:12px}
+  .desk-head h2 {font-size:16px}
+  .desk-head .btn {font-size:13px;min-height:36px;padding:6px 11px}
+  .desk-tools {flex-wrap:wrap;gap:8px 11px;margin-top:9px}
+  .desk-tools .plain {margin-left:auto}
+  .desk-tools input[type=search] {max-width:none;min-width:126px;flex:1}
+  .desk-tools .desk-pending ~ input[type=search] {flex-basis:100%}
+  .desk-tools .plain .icon {display:none}
+  .desk-pending {gap:5px;font-size:12px}
+  .desk-pending .badge {font-size:11px;padding:3px 6px}
+  .desk-entry {grid-template-columns:minmax(0,1fr);padding:15px 0;gap:6px}
+  .desk-meta {gap:5px}
+  .desk-meta .badge,.desk-meta small {font-size:11px}
+  .desk-meta .badge {padding:3px 7px}
+  .desk-meta time {font-size:12px}
+  .desk-read {line-height:1.65}
+  .desk-actions {margin:0;gap:14px;justify-content:flex-end}
+  .desk-focus {margin-right:auto}
+  .desk-short::before,.desk-short::after {display:none}
+}
+@media(max-width:530px) {
+  .desk-form {gap:11px}
+  .desk-field:has(input[type=datetime-local]),.desk-field:has(input[type=number]) {grid-column:1/-1}
+  .desk-dialog .modal-actions {gap:8px;padding-top:14px}
+  .desk-dialog .btn {padding:8px 14px}
+}
+@media(max-width:360px) {
+  .desk-sub button {font-size:12px}
+  .desk-sub button span {display:none}
+  .desk-pending .icon {display:none}
+  .desk-dialog .btn {padding:7px 10px}
+}
 @media (hover:hover) {
   nav button:enabled:hover, .icon-only:enabled:hover, .btn:enabled:not(.primary,.danger):hover {color: var(--accent); background: #f4f2ff}
   .primary:enabled:hover {background: #5343cf}

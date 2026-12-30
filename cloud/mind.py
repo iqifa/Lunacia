@@ -30,9 +30,11 @@ EFFECTS = {
 SETTINGS = {**dict.fromkeys(("name","gender","age","personality","style","values","interests","goals","relationship","background"),""),
     "auto":False,"paused":False,"web":False,"read":False,"contact":False,"phone":False,
     "dream":True,"remember":True,"quietStart":23,"quietEnd":8,"minGap":30,"maxGap":120,
-    "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60}
+    "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60,
+    "summaryTurns":6,"summaryWindow":3,"recentLimit":20,"summaryIdle":6}
 RANGES = {"quietStart":(0,23),"quietEnd":(0,23),"minGap":(10,240),"maxGap":(10,720),
-          "dailyCalls":(1,200),"dailyMessages":(0,10),"monthly":(1,10000),"baseCost":(0,10000)}
+          "dailyCalls":(1,200),"dailyMessages":(0,10),"monthly":(1,10000),"baseCost":(0,10000),
+          "summaryTurns":(3,10),"summaryWindow":(1,5),"recentLimit":(5,40),"summaryIdle":(1,24)}
 GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests","impressions","shortTerm")
 CATEGORIES = ("user","self","shared","world","episode")
 NAMES = dict(read="继续阅读", web="查阅资料",create="自由创作",goal="推进愿望",associate="随机联想",journal="写日记",
@@ -61,7 +63,8 @@ def initial(t):
     s={k:[] for k in GROUPS}
     s.update(settings=SETTINGS.copy(),drives=INITIAL.copy(),updated=t,usage={},activity="等待交流",next=0,
              book=None,last={},pending=[],nonces=[],affect={"joy":0.0,"energy":0.0},errors=0,
-             workingThoughts=[],screen=None,lastSleep=None)
+             workingThoughts=[],screen=None,lastSleep=None,
+             continuity={k:[] for k in ("window","recent","work","watch")})
     rollover(s,t)
     return s
 
@@ -171,7 +174,8 @@ def options(s,t,rng,can_search,*,memory_managed=False,writing_paused=False):
     age=lambda k:(t-last.get(k,0))/HOUR
     newday=lambda k:date(last.get(k,0)).date()!=date(t).date()
     asleep=quiet(p,t)
-    if not memory_managed and p["remember"] and len(s["pending"])>=6:
+    from continuity import batch_size, due_watch
+    if not memory_managed and p["remember"] and batch_size(s,t):
         return ["compress"]
     if asleep:
         if p["dream"] and age("dream")>=19 and (s["memories"] or s["activities"] or s["thoughts"]):
@@ -195,9 +199,10 @@ def options(s,t,rng,can_search,*,memory_managed=False,writing_paused=False):
         weight["web"]=d["curiosity"]+2
     if p["contact"] and s["usage"]["todayMessages"]<p["dailyMessages"] and age("contact")>=5 and age("chat")>=.7:
         weight["contact"]=.68*d["social"]+.32*d["bond"]+10
+        if due_watch(s,t): weight["contact"]+=32
     if p["phone"] and age("phone")>=8 and not any(r["status"] in ("pending","approved") for r in s["requests"]):
         weight["phone"]=.7*d["autonomy"]+.3*d["achievement"]
-    if not s["thoughts"]: weight.pop("goal",None)
+    if not any(not x.get("suspended") for x in s["thoughts"]): weight.pop("goal",None)
     if writing_paused:
         for kind in ("create","associate","goal"): weight.pop(kind,None)
     # A sequence of drafts is a poor source for another draft. Prefer a fresh input or a break.

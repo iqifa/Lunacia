@@ -90,6 +90,34 @@ for i,joy in [(-4,.14),(-2,.21)]:
     a,b=s['messages'][i],s['messages'][i+1]
     capture(s,a,b,{'affect_delta':{'joy':joy}},b['at'])
 s['book']={'name':'飞鸟集','progress':31}
+# Example memory desk, populated only in the isolated UI test server.
+import continuity
+for n,(words,brief) in enumerate([
+    ("你想在周末试一试贝斯的空弦练习。我们说好先把四拍弹稳，一次只加一个小变化。","周末先练四拍空弦。"),
+    ("我们给第一次一起写完的四小节取名《等雨停》。你说最喜欢雨声停下的那一秒，我们决定保留最后一拍的空白。","《等雨停》的最后一拍留白。"),
+    ("聊到周六的第一次合奏，你放慢了速度，跟着鼓点练进拍。第二遍已经跟上了，下一次想试试不看谱。","周六合奏前再练一次不看谱进拍。"),
+    ("练习室窗外的树叶沙沙响。你想把这阵风录下来当作前奏，还给刚才的片段取了名字，叫《树梢》。","给新片段取名《树梢》，想用风声做前奏。")]):
+    when=t-[67*HOUR,30*HOUR,5*HOUR,27*60000][n]
+    sample=[dict(user="示例",assistant="示例",at=when-(5-j)*150000,source=[f"demo{n}-{j}"]) for j in range(6)]
+    item=continuity.push(dict(s,pending=sample),dict(text=words,brief=brief),when)
+    if n==1: item.update(depth=88)
+for i in [-4,-2]:
+    a,b=s['messages'][i:i+2] if i!=-2 else s['messages'][-2:]
+    s['pending'].append(dict(user=a['text'],assistant=b['text'],source=[a['id'],b['id']],at=a['at'],rev=1))
+work=s["continuity"]["work"]
+for title,text,progress,next_step,kind,priority,origin in [
+    ("给《树梢》写一段前奏","保留练习室窗外的风声，在进拍前留一点空白。","写完了四小节的节奏草稿。","听过风声的录音，再决定在哪里进第一拍。","goal",5,"chat"),
+    ("继续读《飞鸟集》","摘下和风、树影有关的段落。","已读 31%","接着上一次的书签继续读。","book",3,"read"),
+    ("整理合奏前的练习清单","把容易抢拍的地方标在谱子上。","标出了副歌前的两小节。","等你确认周六的排练时间。","task",2,"self")]:
+    x=continuity.make_focus('work',title,text,t-(len(work)*4+1)*HOUR,origin)
+    x.update(progress=progress,next=next_step,kind=kind,priority=priority,pinned=priority==5)
+    work.append(x)
+watch=s["continuity"]["watch"]
+x=continuity.make_focus("watch","第一次合奏","等周六排练结束，问问和鼓手一起演奏的感觉。",t-3*HOUR,"chat")
+x.update(priority=4,dueAt=t+DAY,expiresAt=t+4*DAY,proof="周六第一次合奏，我把跟鼓一起进来的地方单独练了十几遍。")
+watch.append(x)
+x=continuity.make_focus("watch","晚间练习","夜里聊到练琴时，记得先问问手指累不累。",t-2*DAY,"manual")
+watch.append(x)
 service.store.save(s)
 if __name__=='__main__':
     with make_server('127.0.0.1',0,application(service,dict(admin='testonly',device='fakephone')),handler_class=Silent) as httpd:

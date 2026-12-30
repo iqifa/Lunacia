@@ -7,7 +7,7 @@ from mind import *
 from notebook import (chat_prompt, chat_result, name, prompt, save_result, reject_prompt,
                       reject_result, skip_writing, digest_memory, can_request)
 from gateway import encode
-import screen, thoughtlog, session_policy, curiosity, impressions, memory_layers, semantic
+import screen, thoughtlog, session_policy, curiosity, impressions, memory_layers, semantic, continuity, focus
 
 class Store:
     def __init__(self,path,key):
@@ -37,7 +37,7 @@ class Store:
         self.db.close()
 
 DEVICE={"sync","chat","share","decision","book","remove_book","screen_start","screen_step","screen_stop","screen_lease"}
-ADMIN={"admin","settings","drives","wake","pause","delete","remember","impression","core","reset","remove_book"}
+ADMIN={"admin","settings","drives","wake","pause","delete","remember","impression","core","reset","remove_book","continuity"}
 
 class Service:
     def __init__(self,store,api,clock=now,rng=None):
@@ -157,6 +157,7 @@ class Service:
             out["notice"]=notice or getattr(self,"log_error","")
             out.update({k:s[k] for k in GROUPS})
             out["memoryLayers"]=memory_layers.overview(s,self.clock())
+            out["continuity"]=continuity.overview(s,self.clock())
             out.update(settings=p,drives={k:round(v,1) for k,v in s["drives"].items()},
                        usage={**s["usage"],"model":self.api.model},modelReady=self.api.ready,
                        searchReady=self.api.search_ready,busy=bool(jobs),effects=EFFECTS,
@@ -202,6 +203,8 @@ class Service:
             semantic.clear_cache()
         self.memory_retry=0;self.memory_notice=""
         self.s["settings"]=p
+        continuity.trim(self.s)
+        if p["remember"] and continuity.batch_size(self.s,t): self.memory_due.set()
         if not p["phone"] or p["paused"] or ("auto" in q and not p["auto"]):
             revoke(self.s)
             if screen.running(self.s): screen.finish(self.s,t,"已停用手机操控，结束看屏。")
@@ -354,6 +357,13 @@ class Service:
                 r["asked"]=True
                 r["shared"]=r["shared"] or r["askable"]
                 notice="已分享这篇日记。" if r["shared"] else "这篇日记暂时想留给自己。"
+            elif op=="continuity":
+                continuity.edit(s,c,t)
+                self.version+=1
+                self.memory_retry=0;self.memory_notice=""
+                if continuity.batch_size(s,t): self.memory_due.set()
+                semantic.clear_cache()
+                notice="已删除" if c.get("action")=="delete" else "已保存"
             elif op=="core":
                 memory_layers.set_core(s,c.get("id"),c.get("enabled"))
                 self.version+=1;notice="已设为核心记忆" if c["enabled"] else "已移出核心记忆"
@@ -380,13 +390,15 @@ class Service:
                         s["shortTerm"]=[x for x in s["shortTerm"] if x.get("savedId")!=rid]
                         if group=="shortTerm" and target.get("savedId"):
                             s["memories"]=[x for x in s["memories"] if x["id"]!=target["savedId"]
-                                           or x["importance"]>=95]
+                                           or x["importance"]>=95 or x.get("core")]
                 s[group]=[x for x in s[group] if x["id"]!=rid]
                 if group=="requests" and (screen.running(s) or {}).get("requestId")==rid:
                     screen.finish(s,t,"申请已删除，结束看屏。")
                 if group=="messages":
                     impressions.forget_source(s,rid)
                     s["pending"]=[x for x in s["pending"] if rid not in x["source"]]
+                if group in ("messages","thoughts","activities"):
+                    continuity.forget(s,rid)
                 current=s.get("screen")
                 if group=="activities" and current and current.get("recordId")==rid:
                     s["screen"]=None
@@ -408,10 +420,12 @@ class Service:
                     raise Fault("书籍为空或超过 120 万字。")
                 book=clean(text,1_200_000)
                 if not book: raise Fault("未提取到文字。")
+                focus.detach_book(s,t)
                 s["book"]={"name":clean(c.get("name"),100) or "未命名","length":len(book),"pos":0,"progress":0}
                 self.version+=1
                 notice="已导入，按管理台的阅读开关安排阅读。"
             elif op=="remove_book":
+                focus.detach_book(s,t)
                 s["book"]=None;book=None;self.version+=1;notice="已移除原书，既有笔记保留。"
             self.persist(book,notify=True)
             if op=="reset":
@@ -449,24 +463,25 @@ class Service:
         return data
 
     def compact(self):
-        """A single retryable batch. Only acknowledge the same six source pairs."""
+        """Acknowledge only the exact submitted prefix, including partial batches."""
         with self.lock:
             t=self.touch();s=self.s;p=s["settings"]
-            if (not p["remember"] or p["paused"] or not self.api.ready or len(s["pending"])<6
+            size=continuity.batch_size(s,t)
+            if (not p["remember"] or p["paused"] or not self.api.ready or not size
                     or "memory" in self.jobs or t<self.memory_retry):
                 return False
-            batch=copy.deepcopy(s["pending"][:6])
+            batch=copy.deepcopy(s["pending"][:size])
             version=self.version
             msg=prompt(s,"compress",t,self.rng)
             self.jobs["memory"]="整理记忆"
         try:
-            digest=self.charge(version,self.api.quote(msg,900),lambda:self.api.ask(msg,900),True)
+            digest=self.charge(version,self.api.quote(msg,1800),lambda:self.api.ask(msg,1800),True)
             with self.lock:
                 self.guard(version)
-                if s["pending"][:6]!=batch: return False
+                if s["pending"][:size]!=batch: return False
                 if digest.get("_plain") or not clean(digest.get("text")):
                     raise Fault("未收到有效摘要。",502)
-                digest_memory(s,digest,self.touch())
+                digest_memory(s,digest,self.touch(),size)
                 self.memory_notice=""
                 self.persist(notify=True)
                 return True
@@ -489,7 +504,7 @@ class Service:
             try:
                 if self.compact():
                     with self.lock:
-                        if len(self.s["pending"])>=6: self.memory_due.set()
+                        if continuity.batch_size(self.s,self.clock()): self.memory_due.set()
             except Exception:
                 # Storage failures already pause the service. Do not spin.
                 with self.lock: self.memory_notice="整理记忆暂停，请检查存储。"
@@ -503,6 +518,8 @@ class Service:
                 if not text or len(text)>4000 or not re.fullmatch("[a-zA-Z0-9_-]{8,64}",nonce):
                     raise Fault("每条消息限 1 到 4000 字，需带唯一标识。")
                 if nonce in s["nonces"]: return self.view(False)
+                if focus.stop_requested(s,text,t):
+                    self.persist(notify=True)
                 if session_policy.asks_to_stop(text):
                     revoke(s)
                     if screen.running(s): screen.finish(s,t,"已按你的消息停止操控。")
@@ -572,15 +589,20 @@ class Service:
                         if split>=0: end=split+1
                     detail={"end":end}
                     result=ask(prompt(snap,kind,t,self.rng,{"书名":snap["book"]["name"],"本段":book[at:end]}))
-                else: result=ask(prompt(snap,kind,t,self.rng))
+                else:
+                    if kind=="compress": detail["count"]=continuity.batch_size(snap,t)
+                    if kind=="contact": detail["watch"]=continuity.due_watch(snap,t)
+                    result=ask(prompt(snap,kind,t,self.rng),1800 if kind=="compress" else 900)
             with self.lock:
                 self.guard(version);finish=self.touch()
                 if kind in ("contact","phone") and (quiet(p,finish) or epoch!=self.chat_epoch or self.busy
                         or (kind=="phone" and not can_request(s))):
                     kind,result="rest",{}
-                if kind=="compress" and snap["pending"][:6]!=s["pending"][:6]:
+                if kind=="contact" and detail.get("watch")!=continuity.due_watch(s,finish):
+                    kind,result="rest",{}
+                if kind=="compress" and snap["pending"][:detail["count"]]!=s["pending"][:detail["count"]]:
                     raise Fault("待整理的对话已变化。",409)
-                if kind=="goal" and snap["thoughts"][-1:]!=s["thoughts"][-1:]:
+                if kind=="goal" and focus.next_goal(snap)!=focus.next_goal(s):
                     kind,result="rest",{}
                 if kind in ("phone","contact") and curiosity.repeated_contact(s,kind,result,finish):
                     s["last"][kind]=finish
@@ -603,7 +625,7 @@ class Service:
                 self.commit_result(kind,result,finish)
                 if chat:
                     self.busy=None
-                    if self.memory_managed and len(s["pending"])>=6: self.memory_due.set()
+                    if self.memory_managed and continuity.batch_size(s,finish): self.memory_due.set()
                 else: self.jobs.pop(lane,None)
                 released=True
                 response=self.view(admin)
@@ -632,6 +654,7 @@ class Service:
             t=self.touch()
             if not self.busy and not self.jobs and memory_layers.sleep(self.s,t):
                 self.persist(notify=True)
+                if self.memory_managed and continuity.batch_size(self.s,t): self.memory_due.set()
             elif memory_layers.prune(self.s,t):
                 self.persist(notify=True)
             if not self.s["next"] or self.s["next"]>self.clock() or not self.api.ready:

@@ -2,10 +2,10 @@
 from datetime import timedelta
 import math, re, unicodedata
 
-import impressions, semantic
+import impressions, semantic, continuity
 from mind import DAY, HOUR, Fault, clean, date, quiet, reaction_fields, remember, row, strength, terms
 
-WORKING=10
+WORKING=12
 SHORT_LIFE=3*DAY
 SHORT_LIMIT=60
 CORE_LIMIT=40
@@ -24,6 +24,7 @@ def migrate(s):
     # Never mine older message logs: they include turns for which extraction was disabled.
     s.setdefault("shortTerm",[])
     s.setdefault("lastSleep",None)
+    continuity.migrate(s)
     for m in s["memories"]:
         for name,value in (("emotion",0.0),("recalls",0),("lastRecall",0),("core",False),("coreReason","")):
             m.setdefault(name,value)
@@ -49,7 +50,7 @@ def cues(values):
 def capture(s,a,b,result,t):
     if not s["settings"]["remember"] or impressions.PRIVATE.search(a["text"]): return
     entry=row("近期对话",a["text"][:200],t,category="user",emotion=intensity(result),
-              source=[a["id"],b["id"]],processed=False)
+              source=[a["id"],b["id"]],processed=False,rev=1)
     s["shortTerm"].insert(0,entry)
     del s["shortTerm"][SHORT_LIMIT:]
 
@@ -59,11 +60,13 @@ def prune(s,t):
     return old-len(s["shortTerm"])
 
 def save_digest(s,digest,t):
-    batch=s["pending"][:6]
+    batch=s["pending"]
     source=[i for item in batch for i in item["source"]]
     recent={x["source"][0]:x for x in s["shortTerm"] if x.get("source")}
     hints=digest.get("hints")
-    for field,cat,imp in (("reflection","self",60),("text","episode",58),
+    # The entire conversation is stored in the sliding window. Only independent
+    # durable facts and verified highlights get a second, longer lifetime.
+    for field,cat,imp in (("reflection","self",60),
                           ("user","user",86),("shared","shared",82)):
         text=clean(digest.get(field),260)
         if not text or impressions.PRIVATE.search(text): continue
@@ -84,7 +87,9 @@ def save_digest(s,digest,t):
         remember(s,cat,text,t,imp,source,emotion=weight,cues=cues(hint.get("cues")))
     for item in batch:
         short=recent.get(item["source"][0])
-        if short: short["processed"]=True
+        if short:
+            short["processed"]=True
+            short["rev"]=short.get("rev",1)+1
 
 def identity(s,t):
     # Reference source records instead of storing another copy of a private profile.
@@ -119,7 +124,8 @@ def recall_plan(s,text,t):
     """
     if not s["settings"]["remember"]: return {},{}
     current={x["id"] for x in s["messages"][-WORKING:]}
-    recent=[x for x in s["shortTerm"] if 0<=t-x["at"]<SHORT_LIFE and current.isdisjoint(x["source"])]
+    recent=[x for x in s["shortTerm"] if not x.get("edited") and 0<=t-x["at"]<SHORT_LIFE
+            and current.isdisjoint(x["source"])]
     words=terms(text)-FILLER
     memories=s["memories"]
     signals=semantic.scores(text,memories+recent) if words and (memories or recent) else {}
@@ -197,7 +203,8 @@ def sleep(s,t):
     if not night: return False
     stats=dict(at=t,night=night,reviewed=len(s["memories"])+len(s["shortTerm"]),
                saved=0,merged=0,promoted=0,expired=prune(s,t))
-    # Keep the six-turn digest queue intact.
+    # Mark this boundary without calling a provider from the nightly offline pass.
+    continuity.night_boundary(s,t)
     # Preserve a few significant, uncompressed events as dated user quotations, not inferred facts.
     for x in s["shortTerm"]:
         if x.get("processed") or x.get("reviewed"): continue
@@ -228,7 +235,7 @@ def sleep(s,t):
             other["daysSeen"]=max(2,other["daysSeen"])
         s["memories"].remove(x)
         stats["merged"]+=1
-    room=min(AUTO_LIMIT-sum(x.get("coreReason")=="sleep" for x in s["memories"]),
+    room=min(AUTO_LIMIT-sum(x.get("coreReason") in ("sleep","depth") for x in s["memories"]),
              CORE_LIMIT-sum(bool(x.get("core")) for x in s["memories"]))
     for x in sorted(s["memories"],key=lambda m:strength(m,t),reverse=True):
         if room<=0 or stats["promoted"]>=2: break

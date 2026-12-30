@@ -67,10 +67,13 @@ class MemoryLayers(unittest.TestCase):
             "user":{"turn":1,"cues":["逐光者","太阳风","12345678901","密码","x","https://site.invalid"]},
             "text":{"turn":2,"cues":"无效"}})
         self.assertTrue(self.svc.compact())
-        a,b=self.svc.s["memories"]
+        # General summaries now live only in the editable sliding window.
+        a,=self.svc.s["memories"]
+        b,=self.svc.s["continuity"]["window"]
+        self.assertEqual(b["text"],"做了晚饭")
         self.assertEqual((a["emotion"],b["emotion"]),(1,0))
         self.assertEqual(a["cues"],["逐光者","太阳风"])
-        self.assertFalse(b["cues"])
+        self.assertNotIn("cues",b)
         self.assertEqual(len(self.fake.calls),7)
         self.assertTrue(all(x["processed"] for x in self.svc.s["shortTerm"]))
         later=self.clock+150*mind.DAY
@@ -87,7 +90,7 @@ class MemoryLayers(unittest.TestCase):
         self.chat("不要记录我的私人暗号")
         for i in range(5): self.chat("聊聊生活 "+str(i))
         view=self.api("admin")
-        self.assertEqual(len(view["memoryLayers"]["working"]),10)
+        self.assertEqual(len(view["memoryLayers"]["working"]),12)
         self.assertEqual(len(view["shortTerm"]),6)
         self.assertNotIn("私人暗号",str(view["shortTerm"]))
         self.assertNotIn("私人暗号",str(self.svc.s["pending"]))

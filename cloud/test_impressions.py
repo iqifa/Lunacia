@@ -58,7 +58,8 @@ class Impressions(unittest.TestCase):
         self.api("chat","device",text="这次换个话题",nonce="safe-turn")
         self.assertFalse(self.compact(self.entry()))
         self.assertEqual(self.svc.s["pending"],[])
-        self.assertTrue(self.svc.s["memories"])
+        self.assertEqual(len(self.svc.s["continuity"]["window"]),3)
+        self.assertFalse(self.svc.s["memories"])
 
     def test_negation_and_omitted_turns(self):
         self.six("我不喜欢吃香菜")

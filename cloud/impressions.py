@@ -36,14 +36,16 @@ def instructions(s):
     if not s["settings"]["remember"]: return ""
     topics=[x["title"] for x in s["impressions"]]
     return """
-在同一摘要对象内可加 impressions 数组，最多 3 条，没有就留空。只根据这六轮用户本人的话，记录将来相处值得记住的具体细节。
+在同一摘要对象内可加 impressions 数组，最多 3 条，没有就留空。只根据本批用户本人的话，记录将来相处值得记住的具体细节。
 每条格式 {"category":"care","title":"倾诉时","text":"对方难过时更希望我先听，等对方问了再给建议。","kind":"stated","turn":2,"quote":"我难过时希望你先听"}。
 category 选 care 相处方式、preference 喜好习惯、concern 在意的事、boundary 明确边界、moment 两人共同的小回忆。
-turn 是本批用户消息序号 1 至 6；quote 逐字引用该条中包含否定词的完整意思（4至80字）。明确表达用 stated，谨慎的观察用 inferred。不要推断身份、健康等敏感信息，不把暂时情绪当性格，不记录拒绝留存的内容。示例不能当证据。
+turn 是本批用户消息序号，从 1 开始。quote 逐字引用该条中包含否定词的完整意思（4至80字）。明确表达用 stated，谨慎的观察用 inferred。不要推断身份、健康等敏感信息，不把暂时情绪当性格，不记录拒绝留存的内容。示例不能当证据。
 title 为稳定主题（至多24字），变化时沿用已有主题，只保留最新意思。text 至多120字，写成自然具体的相处印象，不给人贴标签。不要在 user 等摘要字段重复。已有主题仅供匹配："""+json.dumps(topics,ensure_ascii=False,separators=(",",":"))+"\n"
 
 def batch(pending):
-    return [{"turn":i,"user":m["user"],"assistant":m["assistant"]} for i,m in enumerate(pending[:6],1)]
+    return [{"turn":i,"user":m["user"],"assistant":m["assistant"],
+             **({"at":date(m["at"]).strftime("%Y-%m-%d %H:%M")} if m.get("at") else {})}
+            for i,m in enumerate(pending,1)]
 
 def fields(candidate):
     if not isinstance(candidate,dict): return
@@ -92,7 +94,7 @@ def edit(s,c,t):
 def learn(s,digest):
     values=digest.get("impressions")
     if not s["settings"]["remember"] or not isinstance(values,list): return
-    turns=s["pending"][:6]
+    turns=s["pending"]
     originals={m["id"]:m for m in s["messages"] if m["role"]=="user"}
     items=s["impressions"]
     changes={}
@@ -110,7 +112,7 @@ def learn(s,digest):
         m=turns[turn-1]
         original=originals.get(m["source"][0])
         topic=key(title)
-        if (not original or topic in m.get("omitImpressions",[]) or quote not in m["user"]
+        if (not original or m.get("edited") or topic in m.get("omitImpressions",[]) or quote not in m["user"]
                 or not supported(original["text"],quote,text)):
             continue
         # Prefer the latest explicit statement, independent of the model's array order.

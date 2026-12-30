@@ -56,7 +56,7 @@ async function main(){
     const entries=$('.layer-item'),entry=phrase=>entries.filter({hasText:phrase}),search=$('.layer-panel input[type=search]');
     const details=()=>$('#modal-body').innerText();
     await click('#layers-tab');await fit();
-    assert.deepEqual(await layerCounts(),['10','2','14','2','13']);
+    assert.deepEqual(await layerCounts(),['12','2','14','2','13']);
     assert.equal(await $('[data-layer=long]').getAttribute('aria-pressed'),'true');
     assert.match(await $('.sleep-summary').innerText(),/本地概念关联|本地向量增强/);
     assert.deepEqual(await $('.sleep-stats dd').allTextContents(),['21','3','2','1','4']);
@@ -76,7 +76,7 @@ async function main(){
     await entry('雨停前的四小节').click();assert((await details()).includes('你的原话'));await click('#close');
     await entry('近期性格变化').click();assert((await details()).includes('听完一段旋律'));await click('#close');
     await search.fill('合奏谱');await entries.first().click();assert(await $('#memory-core').isVisible());await click('#close');
-    await layer('working');assert.equal(await entries.count(),10);
+    await layer('working');assert.equal(await entries.count(),12);
     assert((await entries.first().innerText()).includes('那我们就从这阵风开始'));
     await entries.first().click();await click(modal+'.danger');
     assert((await details()).includes('聊天原文'));await click('#close');
@@ -86,7 +86,7 @@ async function main(){
     assert.equal((await post('#memory-core','core')).status(),200);
     const coreId=payloads.at(-1).id;
     assert(coreId);assert.equal(payloads.at(-1).enabled,true);
-    assert.deepEqual(await layerCounts(),['10','2','13','3','13']);
+    assert.deepEqual(await layerCounts(),['12','2','13','3','13']);
     await layer('core');await entry('合奏谱').click();
     assert((await details()).includes('手动设为核心'));assert((await $('#memory-core').innerText()).includes('移出核心'));
     assert.equal((await post('#memory-core','core')).status(),200);
@@ -103,7 +103,7 @@ async function main(){
     await $(editor+'textarea').fill(manual);assert.equal((await post(save,'remember')).status(),200);
     await entry('蓝色记号笔').click();await click(modal+'.danger');
     assert.equal((await post(modal+'.danger','delete')).status(),200);assert.equal(payloads.at(-1).group,'memories');
-    assert.deepEqual(await layerCounts(),['10','1','14','2','13']);
+    assert.deepEqual(await layerCounts(),['12','1','14','2','13']);
     await click('#list-tab');assert.deepEqual(await tags(),['手机操作结果']);
     await viewport(1200);
     console.log('Verified five memory layers, linked details, sleep, recall, core changes and deletion.');
