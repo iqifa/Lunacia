@@ -7,7 +7,7 @@ from mind import *
 from notebook import (chat_prompt, chat_result, name, prompt, save_result, reject_prompt,
                       reject_result, skip_writing, digest_memory, can_request)
 from gateway import encode
-import screen, thoughtlog, session_policy, curiosity, impressions
+import screen, thoughtlog, session_policy, curiosity, impressions, memory_layers, semantic
 
 class Store:
     def __init__(self,path,key):
@@ -37,7 +37,7 @@ class Store:
         self.db.close()
 
 DEVICE={"sync","chat","share","decision","book","remove_book","screen_start","screen_step","screen_stop","screen_lease"}
-ADMIN={"admin","settings","drives","wake","pause","delete","remember","impression","reset","remove_book"}
+ADMIN={"admin","settings","drives","wake","pause","delete","remember","impression","core","reset","remove_book"}
 
 class Service:
     def __init__(self,store,api,clock=now,rng=None):
@@ -58,6 +58,7 @@ class Service:
         self.s=store.read("life") or initial(clock())
         self.s.setdefault("workingThoughts",[])
         self.s.setdefault("impressions",[])
+        memory_layers.migrate(self.s)
         self.s.setdefault("screen",None)
         for record in self.s.get("driveLog",[]): record.setdefault("reason","")
         self.published=self.markers()
@@ -105,6 +106,7 @@ class Service:
             self.version+=1
             try:
                 self.s=self.store.read("life") or initial(self.clock())
+                memory_layers.migrate(self.s)
             finally:
                 self.s["settings"]["paused"]=True
                 self.s["next"]=0
@@ -154,6 +156,7 @@ class Service:
                 self.log_error="思考日志读取失败，请检查数据目录权限。"
             out["notice"]=notice or getattr(self,"log_error","")
             out.update({k:s[k] for k in GROUPS})
+            out["memoryLayers"]=memory_layers.overview(s,self.clock())
             out.update(settings=p,drives={k:round(v,1) for k,v in s["drives"].items()},
                        usage={**s["usage"],"model":self.api.model},modelReady=self.api.ready,
                        searchReady=self.api.search_ready,busy=bool(jobs),effects=EFFECTS,
@@ -193,7 +196,10 @@ class Service:
             raise Fault("请先在服务器配置模型、密钥和单价。")
         if p["web"] and (not self.api.search_ready or not p["interests"]) and not p["paused"] and op!="pause":
             raise Fault("请先在「性格设置」中填写公开兴趣，再开启联网搜索。")
-        if not p["remember"]: self.s["pending"]=[]
+        if not p["remember"]:
+            self.s["pending"]=[]
+            self.s["shortTerm"]=[]
+            semantic.clear_cache()
         self.memory_retry=0;self.memory_notice=""
         self.s["settings"]=p
         if not p["phone"] or p["paused"] or ("auto" in q and not p["auto"]):
@@ -348,6 +354,9 @@ class Service:
                 r["asked"]=True
                 r["shared"]=r["shared"] or r["askable"]
                 notice="已分享这篇日记。" if r["shared"] else "这篇日记暂时想留给自己。"
+            elif op=="core":
+                memory_layers.set_core(s,c.get("id"),c.get("enabled"))
+                self.version+=1;notice="已设为核心记忆" if c["enabled"] else "已移出核心记忆"
             elif op=="impression":
                 impressions.edit(s,c,t)
                 self.version+=1;notice="已保存对你的印象"
@@ -363,6 +372,15 @@ class Service:
                 if not targets: raise Fault("记录不存在。",409)
                 if group=="impressions":
                     impressions.block_pending(s,next(x["title"] for x in s[group] if x["id"]==rid))
+                if group in ("shortTerm","memories"):
+                    target=next(x for x in s[group] if x["id"]==rid)
+                    if group=="shortTerm" or target.get("privateEpisode"):
+                        sources=set(target.get("source",[]))
+                        s["pending"]=[x for x in s["pending"] if sources.isdisjoint(x["source"])]
+                        s["shortTerm"]=[x for x in s["shortTerm"] if x.get("savedId")!=rid]
+                        if group=="shortTerm" and target.get("savedId"):
+                            s["memories"]=[x for x in s["memories"] if x["id"]!=target["savedId"]
+                                           or x["importance"]>=95]
                 s[group]=[x for x in s[group] if x["id"]!=rid]
                 if group=="requests" and (screen.running(s) or {}).get("requestId")==rid:
                     screen.finish(s,t,"申请已删除，结束看屏。")
@@ -374,12 +392,14 @@ class Service:
                     s["screen"]=None
                     for req in s["requests"]:
                         if req["id"]==current.get("requestId"): req.pop("result",None)
-                for group2 in ("memories","traits","thoughts"):
+                for group2 in ("memories","traits","thoughts","shortTerm"):
                     s[group2]=[x for x in s[group2] if rid not in x.get("source",[])]
+                semantic.clear_cache()
                 self.version+=1
             elif op=="reset":
                 if c.get("confirm")!="RESET": raise Fault("请明确确认清空。")
                 u=s["usage"];self.s=initial(t);self.s["usage"]=u;book=None
+                semantic.clear_cache()
                 self.memory_retry=0;self.memory_notice=""
                 self.version+=1;notice="个人数据已清空，用量记录保留到本计费周期结束。"
             elif op=="book":
@@ -526,7 +546,8 @@ class Service:
         try:
             if chat:
                 fast=bool(emit) or self.memory_managed
-                result=ask(chat_prompt(snap,text,t,fast=fast,active=active),1600)
+                plan=memory_layers.recall_plan(snap,text,t)
+                result=ask(chat_prompt(snap,text,t,fast=fast,active=active,plan=plan),1600)
             else:
                 left=p["dailyCalls"]-snap["usage"]["todayCalls"]
                 with self.lock: self.guard(version)
@@ -571,6 +592,7 @@ class Service:
                     kind,result="rest",{}
                 if chat:
                     chat_result(s,text,result,finish,nonce,deferred=fast or "memory" in self.jobs)
+                    memory_layers.reinforce(s,plan[1],result,finish)
                 elif kind=="rest":
                     apply_event(s,"rest",finish);s["activity"]="安静休息"
                 else:
@@ -607,7 +629,11 @@ class Service:
 
     def tick(self):
         with self.lock:
-            self.touch()
+            t=self.touch()
+            if not self.busy and not self.jobs and memory_layers.sleep(self.s,t):
+                self.persist(notify=True)
+            elif memory_layers.prune(self.s,t):
+                self.persist(notify=True)
             if not self.s["next"] or self.s["next"]>self.clock() or not self.api.ready:
                 return
         return self.run({"op":"wake"},True,True)

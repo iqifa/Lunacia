@@ -1,5 +1,6 @@
 *
 !requirements.txt
+!requirements-vectors.txt
 !server.py
 !service.py
 !notebook.py
@@ -7,6 +8,9 @@
 !thoughtlog.py
 !mind.py
 !impressions.py
+!memory_layers.py
+!semantic.py
+!check_vectors.py
 !gateway.py
 !curiosity.py
 !streaming.py

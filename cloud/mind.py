@@ -33,7 +33,7 @@ SETTINGS = {**dict.fromkeys(("name","gender","age","personality","style","values
     "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60}
 RANGES = {"quietStart":(0,23),"quietEnd":(0,23),"minGap":(10,240),"maxGap":(10,720),
           "dailyCalls":(1,200),"dailyMessages":(0,10),"monthly":(1,10000),"baseCost":(0,10000)}
-GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests","impressions")
+GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests","impressions","shortTerm")
 CATEGORIES = ("user","self","shared","world","episode")
 NAMES = dict(read="继续阅读", web="查阅资料",create="自由创作",goal="推进愿望",associate="随机联想",journal="写日记",
              dream="梦境",rest="休息",contact="主动问候",phone="申请手机操作",compress="整理记忆",chat="聊天",
@@ -61,7 +61,7 @@ def initial(t):
     s={k:[] for k in GROUPS}
     s.update(settings=SETTINGS.copy(),drives=INITIAL.copy(),updated=t,usage={},activity="等待交流",next=0,
              book=None,last={},pending=[],nonces=[],affect={"joy":0.0,"energy":0.0},errors=0,
-             workingThoughts=[],screen=None)
+             workingThoughts=[],screen=None,lastSleep=None)
     rollover(s,t)
     return s
 
@@ -216,24 +216,41 @@ def terms(text):
     items=re.findall(r'[a-z0-9_]{2,}|[\u3400-\u9fff]{2,}',text)
     return {w[i:i+2] for w in items if ord(w[0])>255 for i in range(len(w)-1)} | {w for w in items if ord(w[0])<256}
 
-def remember(s,category,text,t,importance=65,source=None):
+def remember(s,category,text,t,importance=65,source=None,*,emotion=0.0,cues=()):
     text=clean(text,420)
     if not text or category not in CATEGORIES: return
     match=next((m for m in s["memories"] if m["text"]==text and m["category"]==category),None)
     if match:
         if importance>=95: match.update(source=[],importance=importance,at=t)
-        return
+        elif match["importance"]<95:
+            match["emotion"]=max(match.get("emotion",0),emotion)
+            match["cues"]=list(dict.fromkeys([*cues,*match.get("cues",[])]))[:5]
+            match["source"]=list(dict.fromkeys([*match.get("source",[]),*(source or [])]))[-96:]
+            if date(t).date()>date(match.get("lastSeen",match["at"])).date():
+                match["daysSeen"]=min(99,match.get("daysSeen",1)+1)
+            match["lastSeen"]=max(t,match.get("lastSeen",match["at"]))
+        return match
     m=row({"user":"关于你","self":"关于自己","shared":"共同经历","world":"知识","episode":"经历"}[category],
-          text,t,category=category,importance=importance,source=source or [])
+          text,t,category=category,importance=importance,source=source or [],
+          emotion=emotion,cues=list(cues)[:5],recalls=0,lastRecall=0,core=False,coreReason="")
     s["memories"].insert(0,m)
     if len(s["memories"])>800:
-        pool=[x for x in s["memories"] if x["importance"]<95]
-        if pool: s["memories"].remove(min(pool,key=lambda x:strength(x,t)))
-        else: s["memories"].pop()
+        ordinary=[x for x in s["memories"] if not x.get("core")]
+        pool=[x for x in ordinary if x["importance"]<95]
+        victim=min(pool,key=lambda x:strength(x,t)) if pool else ordinary[-1]
+        s["memories"].remove(victim)
+        if victim is m: return None
+    return m
 
 def strength(m,t):
-    days=max(0,t-m["at"])/DAY
-    return m["importance"]/100*2**(-days/(4+240*(m["importance"]/100)**3))
+    # Keep the original date. Spaced recall resets decay without rewriting the event.
+    days=max(0,t-max(m["at"],m.get("lastRecall",0),m.get("lastSeen",0)))/DAY
+    base=m["importance"]/100
+    emotion=m.get("emotion",0)
+    repeats=min(8,m.get("recalls",0))
+    half=(4+240*base**3)*(1+.85*emotion+.20*repeats)
+    score=min(1,base+.12*emotion+.025*repeats)*2**(-days/half)
+    return max(.90,score) if m.get("core") else score
 
 def recall(s,text,t,limit=7):
     q=terms(text)
@@ -242,5 +259,5 @@ def recall(s,text,t,limit=7):
         relevance=len(q&k)/math.sqrt(max(1,len(q)*len(k)))
         personal=.18 if m["category"] in ("self","user","shared") else 0
         return 5*relevance+.6*strength(m,t)+personal
-    ordered=sorted(s["memories"],key=rank,reverse=True)
+    ordered=sorted((m for m in s["memories"] if not m.get("privateEpisode")),key=rank,reverse=True)
     return [m["category"]+" · "+m["text"] for m in ordered[:limit]]

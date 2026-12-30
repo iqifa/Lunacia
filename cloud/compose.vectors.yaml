@@ -1,0 +1,15 @@
+# Layer this file over compose.yaml to opt into local CPU embeddings.
+services:
+  companion:
+    build:
+      context: .
+      args:
+        LUNACIA_VECTORS: "1"
+    volumes:
+      - ./embeddings:/models:ro
+    environment:
+      LUNACIA_EMBED_MODEL: /models/model.onnx
+      LUNACIA_EMBED_TOKENIZER: /models/tokenizer.json
+      LUNACIA_EMBED_POOLING: cls
+      HF_HUB_OFFLINE: "1"
+      TOKENIZERS_PARALLELISM: "false"

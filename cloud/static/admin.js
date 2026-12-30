@@ -20,6 +20,8 @@
     heart: 'M12 20 4.6 13C-2 6.7 6.8-.4 12 6.7 17.2-.4 26 6.7 19.4 13Z',
     star: 'm12 3 2.9 5.7 6.4 1-4.6 4.5 1.1 6.4-5.8-3-5.8 3 1.1-6.4-4.6-4.5 6.4-1Z',
     chat: 'M20.5 11.5a8.5 8.5 0 0 1-12.6 7.4L3 20.5l1.5-4.9A8.5 8.5 0 1 1 20.5 11.5ZM8 11.5h.1M12 11.5h.1M16 11.5h.1',
+    layers: 'm12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5',
+    moon: 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10ZM17 2v6m-3-3h6',
     plus: 'M4 12h16M12 4v16',
     pulse: 'M2 12h5l3-8 4 16 3-8h5',
     lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3m-4 4v3'
@@ -32,12 +34,25 @@
   const impressionTypes = {care:['相处方式','chat'],preference:['喜好与习惯','mood'],concern:['在意的事','heart'],
     boundary:['相处边界','guard'],moment:['共同回忆','star']};
   const impressionKinds = {inferred:['初步印象','warn'],stated:['亲口说过','violet'],manual:['你已确认','good']};
+  const layerTypes = {
+    working:['工作','chat','最近 10 条对话，最新的在前。删除这里的消息也会删除聊天原文。'],
+    short:['短期','clock','最近几天的片段，保留 3 天。'],
+    long:['长期','records','长期保留的经历和知识。打开一条记忆，可以将它设为核心。'],
+    core:['核心','star','最多保护 40 条，其中自动选出的最多 12 条。移出后回到长期记忆。'],
+    identity:['自我与关系','heart','汇集性格变化、对你的印象与相处经历，同一条也可能出现在其他层。']
+  };
   const states = {pending:'待审批', approved:'已批准', denied:'已拒绝', rejected:'已拒绝', expired:'已过期',
     done:'已完成', executed:'已执行', revoked:'已撤销', failed:'失败', consumed:'已使用'};
   const tabs = {home:['运行总览','总览','home'], profile:['性格与动机','设定','sliders'],
     records:['记忆与记录','记录','records'], schedule:['自动调度','调度','clock'], safety:['安全控制','安全','guard']};
   let state = null, token = '', controller = null, active = 'home', dirty = false, section = 'drives',
-      group = 'activities', filter = '', index = 0, showingImpressions = false, toastTimer;
+      group = 'activities', filter = '', index = 0, recordView = 'list', toastTimer;
+  const layerView={id:'long',query:'',index:0};
+  function selectLayer(id) {
+    layerView.id=id;
+    layerView.query='';
+    layerView.index=0;
+  }
   const el = (tag, cls, text) => {
     const element = document.createElement(tag);
     if (cls) element.className = cls;
@@ -118,7 +133,7 @@
     state=null;
     token='';
     dirty=false;
-    group='activities'; section='drives'; filter=''; index=0; active='home'; showingImpressions=false;
+    group='activities'; section='drives'; filter=''; index=0; active='home'; recordView='list'; selectLayer('long');
     close();
     toast('');
     page.replaceChildren();
@@ -174,7 +189,7 @@
       dirty=false;
       $('#login').hidden=true;
       $('#app').hidden=false;
-      if (command.op==='reset') {active='home'; group='activities'; filter=''; index=0; showingImpressions=false}
+      if (command.op==='reset') {active='home'; group='activities'; filter=''; index=0; recordView='list'; selectLayer('long')}
       render();
       if (login || command.op==='reset') window.scrollTo(0,0);
       if (data.notice||success) toast(data.notice||success);
@@ -198,8 +213,8 @@
     leaving(()=>{
       active=view;
       if (view==='records' && sub) {
-        showingImpressions=sub==='impressions';
-        if (!showingImpressions && sub!=='list') {group=sub; filter=''; index=0}
+        if (['list','layers','impressions'].includes(sub)) recordView=sub;
+        else {recordView='list';group=sub;filter='';index=0}
       }
       if (view==='profile' && sub) section=sub;
       render();
@@ -508,7 +523,9 @@
     });
     const {form,finish}=editor();
     const auth=card(form,'行动权限');
-    toggle(auth,'remember','整理长期记忆','允许从对话、自主活动和看屏经历中提取长期记忆。关闭后不再使用对你的印象，仍可查看和修改。');
+    toggle(auth,'remember','整理长期记忆',state.memoryLayers?
+      '从对话和经历中整理记忆。关闭会清空短期记忆和待整理的对话片段。已有的长期、核心记忆与印象仍可管理，聊天时不再使用。':
+      '允许从对话、自主活动和看屏经历中提取长期记忆。关闭后不再使用对你的印象，仍可查看和修改。');
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
@@ -545,7 +562,8 @@
     if (type==='activities') return r.kind==='phone'?'手机操作结果':state.eventNames[r.kind]||'未分类';
     if (type==='thoughtLog') return state.eventNames[r.kind]||r.kind;
     if (type==='diary') return r.shared?'已分享':'私人';
-    if (type==='memories') return categories[r.category]||'记忆';
+    if (type==='memories'||type==='shortTerm') return categories[r.category]||'记忆';
+    if (type==='impressions') return '对你的印象';
     if (type==='requests') return states[r.status]||'手机申请';
     if (type==='messages') return r.role==='user'?'用户':r.proactive?'主动':'回复';
     return groups[type];
@@ -576,8 +594,12 @@
       return;
     }
     const title=recordTitle(type,r);
-    openModal(title,'删除记录',()=>{
-      const notice=type==='requests'?'删除后，尚未执行的申请会失效。':'所选记录和直接关联的记忆、愿望及人格变化将永久删除，此操作无法撤销。';
+    const remove=openModal(title,'删除记录',()=>{
+      const notice=type==='requests'?'删除后，尚未执行的申请会失效。':
+        type==='messages'?'将永久删除这条聊天原文，并移除直接关联的记录。此操作无法撤销。':
+        type==='shortTerm'?'这条短期记忆、对应的待整理片段和睡眠整理时直接转存的原话将删除。聊天原文会保留。':
+        type==='memories'&&r.privateEpisode?'这条睡眠整理保存的原话、关联的短期记忆和待整理片段将删除。聊天原文会保留。':
+        '所选记录和直接关联的记忆、愿望及人格变化将永久删除，此操作无法撤销。';
       ask('删除这条记录？',notice,'确认删除',()=>post({op:'delete',group:type,id:r.id},'记录已删除'),true);
     },true);
     const meta=add(body,'div','strap');
@@ -595,7 +617,11 @@
       }
       if (r.kind==='web'&&r.query) add(body,'p','muted','本次搜索词 · '+r.query);
     }
-    if (type==='memories') add(meta,'small','','重要度 '+r.importance);
+    if (type==='memories' && !state.memoryLayers) add(meta,'small','','重要度 '+r.importance);
+    if (type==='shortTerm') {
+      meta.classList.add('memory-meta');
+      add(meta,'small','','情感强度 '+emotion(r));
+    }
     if (type==='requests') {
       if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
       if (r.mode) add(body,'p','','来源 · '+(r.mode==='explore'?'自主申请':'对话任务'));
@@ -606,6 +632,31 @@
       add(body,'p','notice','审批仅可在手机上完成。删除会收回本次授权，手机下一次核对时停止。');
     }
     if (r.text) add(body,'p','detail',r.text);
+    if (type==='memories' && state.memoryLayers) {
+      meta.classList.add('memory-meta');
+      if (r.core) badge(meta,coreSource(r),'warn');
+      const stats=add(body,'dl','memory-stats');
+      for (const [label,value] of [['重要度',r.importance??'—'],['情感强度',emotion(r)],['有效回忆',(r.recalls||0)+' 次']]) {
+        const field=add(stats,'div');
+        add(field,'dt','',label); add(field,'dd','',value);
+      }
+      const recent=add(stats,'div','last-recall');
+      add(recent,'dt','','最近回忆');add(recent,'dd','',r.lastRecall?at(r.lastRecall,true):'尚未回忆');
+      if (r.core) add(body,'p','muted impression-hint','移出核心后，这条记忆仍会保留在长期记忆里。');
+      const actions=$('.modal-actions');
+      actions.replaceChildren(remove);
+      remove.classList.add('memory-delete');
+      button(actions,r.core?'btn':'btn primary',r.core?'移出核心':'设为核心',()=>{
+        close();
+        post({op:'core',id:r.id,enabled:!r.core},r.core?'已移回长期记忆':'已设为核心记忆');
+      },'star').id='memory-core';
+    }
+  }
+  function emotion(r) {
+    return Number.isFinite(r.emotion)?Math.round(r.emotion*100)+'%':'—';
+  }
+  function coreSource(r) {
+    return r.coreReason==='manual'?'手动设为核心':r.coreReason==='sleep'?'睡眠整理选为核心':'核心记忆';
   }
   function empty(parent,text) {
     const box=add(parent,'div','empty');
@@ -615,7 +666,10 @@
     const confirm=openModal('添加长期记忆','保存记忆',()=>{
       if (!text.value.trim()) return;
       const cmd={op:'remember',category:category.value,text:text.value.trim()};
-      close(); group='memories';filter='';index=0;post(cmd,'记忆已添加');
+      close();
+      if (recordView==='layers') selectLayer('long');
+      else {group='memories';filter='';index=0}
+      post(cmd,'记忆已添加');
     });
     confirm.disabled=true;
     const category=add(add(body,'label','','分类'),'select');
@@ -735,14 +789,120 @@
     }
     show('');
   }
+  function sleepSummary(layers) {
+    const sleep=layers.lastSleep,p=state.settings;
+    const card=add(page,'section','card sleep-summary');
+    const head=add(card,'div','row');
+    const title=add(head,'h2','strap','最近睡眠整理');
+    title.prepend(icon('moon'));
+    if (sleep) add(title,'time','',at(sleep.at,true));
+    badge(head,layers.mode==='onnx'?'检索 · 本地向量增强':'检索 · 本地概念关联','violet');
+    if (sleep) {
+      const stats=add(card,'dl','sleep-stats');
+      for (const [key,label] of [['reviewed','已检查'],['merged','合并重复'],['saved','转入长期'],['promoted','升为核心'],['expired','清理过期']]) {
+        if (sleep[key]==null) continue;
+        const pair=add(stats,'div');
+        add(pair,'dt','',label);add(pair,'dd','',sleep[key]);
+      }
+    } else add(card,'p','muted','暂时没有整理记录。');
+    const off=p.paused?'已暂停运行':!p.remember?'长期记忆已关闭':!p.auto?'自动运行已关闭':
+      p.quietStart===p.quietEnd?'未设置免打扰时段':'';
+    const note=add(card,'div','sleep-note');
+    if (off) {
+      add(note,'span','',off+'，暂不整理。');
+      const safety=p.paused||!p.remember;
+      button(note,'plain',safety?'安全控制':'自动调度',()=>go(safety?'safety':'schedule')).append(icon('right'));
+    }
+    add(note,'small','','每晚在免打扰时段整理一次，不额外调用模型。');
+  }
+  function layerItem(parent,{type,r}) {
+    const item=button(parent,'layer-item','',()=>type==='impressions'?impressionDetails(r):details(type,r));
+    item.dataset.source=type;
+    const head=add(item,'span','strap');
+    badge(head,tag(type,r),'violet');
+    if (type==='impressions') badge(head,...(impressionKinds[r.kind]||impressionKinds.inferred));
+    if (type==='memories' && r.core) badge(head,coreSource(r),'warn');
+    if (type==='memories' && !r.core && r.recalls) add(head,'small','','有效回忆 '+r.recalls+' 次');
+    add(head,'time','',at(r.at));
+    const text=add(item,'span','layer-text');
+    if (r.title && r.title!==tag(type,r) && type!=='messages') add(text,'strong','',r.title+' · ');
+    text.append(document.createTextNode(r.text||''));
+    item.append(icon('right'));
+  }
+  function pagination(parent,position,pages,choose) {
+    if (pages<=1) return;
+    const paging=add(parent,'div','pagination');
+    const change=n=>()=>{choose(position+n);window.scrollTo(0,0)};
+    button(paging,'btn','上一页',change(-1)).disabled=position===0;
+    add(paging,'span','muted',(position+1)+' / '+pages);
+    button(paging,'btn','下一页',change(1)).disabled=position===pages-1;
+  }
+  function memoryLayers() {
+    const layers=state.memoryLayers;
+    const byId=new Map(), collections={};
+    for (const type of ['messages','shortTerm','memories','impressions','traits']) {
+      for (const r of state[type]||[]) byId.set(r.id,{type,r});
+    }
+    sleepSummary(layers);
+    const bar=add(page,'div','layer-switch');
+    const panel=add(page,'section','card layer-panel');
+    for (const [id,[label,glyph]] of Object.entries(layerTypes)) {
+      const rows=collections[id]=(layers[id]||[]).map(key=>byId.get(key)).filter(Boolean);
+      const b=button(bar,'','',()=>{
+        if (layerView.id!==id) {selectLayer(id);display()}
+      });
+      b.dataset.layer=id;
+      const name=add(b,'span','strap',label);
+      if (id!=='identity') add(name,'span','','记忆');
+      name.prepend(icon(glyph));
+      add(b,'strong','',rows.length);
+    }
+    function display() {
+      const {id}=layerView;
+      for (const b of bar.children) b.setAttribute('aria-pressed',String(id===b.dataset.layer));
+      panel.replaceChildren();
+      const [label,,help]=layerTypes[id];
+      const head=add(panel,'div','layer-heading');
+      const intro=add(head,'div');
+      add(intro,'h2','',label+(id==='identity'?'':'记忆'));
+      add(intro,'p','muted',help);
+      if (id==='long') button(head,'plain','添加记忆',memory,'plus').id='layer-add';
+      const search=add(head,'input');
+      search.type='search';search.autocomplete='off';search.placeholder='搜索这一层';
+      search.setAttribute('aria-label',search.placeholder);
+      search.value=layerView.query;search.hidden=!collections[id].length;
+      const results=add(panel,'div','layer-results');
+      function list() {
+        const query=layerView.query.trim().toLocaleLowerCase();
+        const rows=collections[id].filter(({type,r})=>!query||
+          [recordTitle(type,r),tag(type,r),r.text,r.core&&coreSource(r),type==='impressions'&&impressionKinds[r.kind]?.[0]]
+            .some(v=>v&&v.toLocaleLowerCase().includes(query)));
+        const size=12,pages=Math.ceil(rows.length/size);
+        const position=layerView.index=Math.max(0,Math.min(layerView.index,pages-1));
+        results.replaceChildren();
+        if (!rows.length) empty(results,query?'没有匹配的记录':'这一层还没有记忆');
+        for (const item of rows.slice(position*size,(position+1)*size)) layerItem(results,item);
+        pagination(results,position,pages,next=>{layerView.index=next;list()});
+      }
+      search.oninput=()=>{layerView.query=search.value;layerView.index=0;list()};
+      list();
+    }
+    display();
+  }
   function records() {
-    if (Array.isArray(state.impressions)) {
+    if (Array.isArray(state.impressions)||state.memoryLayers) {
       const tabs=add(page,'div','tabs impression-tabs');
-      const list=button(tabs,'','记录列表',()=>{if (showingImpressions) go('records','list')});
-      const notes=button(tabs,'','对你的印象',()=>{if (!showingImpressions) go('records','impressions')},'heart');
-      notes.id='impressions-tab';
-      (showingImpressions?notes:list).setAttribute('aria-current','page');
-      if (showingImpressions) return impressions();
+      const views=[['list','记录列表']];
+      if (state.memoryLayers) views.push(['layers','五层记忆','layers']);
+      if (Array.isArray(state.impressions)) views.push(['impressions','对你的印象','heart']);
+      if (!views.some(([id])=>id===recordView)) recordView='list';
+      for (const [id,label,glyph] of views) {
+        const tab=button(tabs,'',label,()=>{if (recordView!==id) go('records',id)},glyph);
+        tab.id=id+'-tab';
+        if (recordView===id) tab.setAttribute('aria-current','page');
+      }
+      if (recordView==='impressions') return impressions();
+      if (recordView==='layers') return memoryLayers();
     }
     const wrap=add(page,'section','card');
     const controls=add(wrap,'div','filters');
@@ -766,13 +926,7 @@
       if (group==='thoughtLog') add(results,'small','caption','按服务器日期 '+state.usage.day+' 展示最近 30 条思考日志。点击记录可查看详情。');
       if (!found.length) empty(results,query?'没有匹配的记录':'还没有'+groups[group]);
       else for (const r of found.slice(index*size,(index+1)*size)) row(results,group,r);
-      if (pages>1) {
-        const paging=add(results,'div','pagination');
-        const change=n=>()=>{index+=n; list(); window.scrollTo(0,0)};
-        button(paging,'btn','上一页',change(-1)).disabled=index===0;
-        add(paging,'span','muted',(index+1)+' / '+pages);
-        button(paging,'btn','下一页',change(1)).disabled=index===pages-1;
-      }
+      pagination(results,index,pages,next=>{index=next;list()});
     }
     select.onchange=()=>{group=select.value;filter=search.value='';index=0;list()};
     search.oninput=()=>{filter=search.value;index=0;list()};

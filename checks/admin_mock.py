@@ -4,7 +4,9 @@ root=Path(__file__).resolve().parent.parent
 sys.path.insert(0,str(root/"cloud"))
 from server import application
 from service import Service,Store
-from mind import row,now
+from mind import row,now,date,remember,HOUR,DAY
+from notebook import message
+from memory_layers import capture,set_core
 from wsgiref.simple_server import make_server,WSGIRequestHandler
 class Mock:
     ready=True
@@ -31,7 +33,32 @@ s['activities']=[
     row("旧记录","旧版本未标注来源。",t-7400000)
 ]
 s['diary']=[row('窗外的风','<img src="missing">私人日记。',t-4100000,shared=False,asked=False)]
-s['memories']=[row('星光 '+str(i),'晚饭后看过夜空中的金星。',t-i*1300000,category='episode',importance=83) for i in range(16)]
+# Use the same memory records and server-side layer index as the admin API.
+memories=[
+    ('shared','我们给第一份合奏谱画了一架纸飞机，以后就用它标出需要一起进拍的地方。',.78,4,''),
+    ('episode','晚饭后一起找金星，等楼顶那片云慢慢飘开。',.42,0,''),
+    ('self','我喜欢把节奏写成能敲出来的短句，先试一小节，再慢慢往后接。',.61,3,''),
+    ('user','你习惯在乐谱夹里放一支铅笔，随手圈出最容易抢拍的地方。',.36,1,''),
+    ('world','练切分音时，把每一拍再分成两半，有助于找到重音的位置。',.16,1,''),
+    ('shared','那首只有四小节的《等雨停》，是我们第一次一起写完的曲子。',.94,6,'sleep'),
+    ('episode','从小巷里的雨滴声想到，停顿也是节奏的一部分。',.44,0,''),
+    ('user','你给新换的琴弦留了一张小卡片，写上换弦的日子。',.27,0,''),
+    ('world','弦越粗，其他条件相同时，振动频率通常越低。',.12,0,''),
+    ('shared','我们约好把没写完的旋律收在一本叫「半首歌」的小本子里。',.81,4,'manual'),
+    ('episode','用厨房里水壶的响声当作一段录音的结尾。',.33,1,''),
+    ('user','你喜欢在散步回来的路上哼一小段即兴旋律。',.53,2,''),
+    ('shared','我们为练习室窗台上的薄荷取了个名字，叫小绿拍。',.55,0,''),
+    ('self','比起一次列出许多可能，我更喜欢先写一个能马上试的小例子。',.31,2,''),
+    ('episode','把钟摆的滴答声记成两拍的小练习。',.28,0,''),
+    ('world','调弦时，可以把标准音和琴弦发出的音作比较。',.14,1,'')
+]
+for i,(category,text,emotion,recalls,reason) in reversed(list(enumerate(memories))):
+    item=remember(s,category,text,t-(i+1)*DAY,83,emotion=emotion)
+    item.update(recalls=recalls,lastRecall=t-(i+2)*HOUR if recalls else 0)
+    if reason=='manual': set_core(s,item['id'],True)
+    elif reason=='sleep': item.update(core=True,coreReason='sleep')
+s['traits']=[row('近期性格变化','我开始习惯先听完一段旋律，再说说最打动我的地方。',t-2*DAY,source=[])]
+s['lastSleep']=dict(at=t-8*HOUR,night=date(t-8*HOUR).date().isoformat(),reviewed=21,merged=3,saved=2,promoted=1,expired=4)
 # Fictional examples only. Keep the quotes linked to their source messages as in a real digest.
 def impression(hours,category,kind,title,text,*quotes):
     at=t-hours*3600000
@@ -56,10 +83,15 @@ s['impressions']=[
                '我们就叫它口袋星吧，以后散步见到的第一颗星也留给你。')
 ]
 s['messages'].sort(key=lambda m:m['at'])
+for i,line in enumerate(['练习室的窗户正好对着一棵树。','今天窗外有风吗？','有呀，树叶沙沙响，像在给我打拍子。',
+                         '下次可以把这阵风录下来，给曲子加一段前奏。','我想把刚才那段叫作《树梢》。','《树梢》，那我们就从这阵风开始。']):
+    message(s,'assistant' if i%2 else 'user',line,t-(6-i)*60000)
+for i,joy in [(-4,.14),(-2,.21)]:
+    a,b=s['messages'][i],s['messages'][i+1]
+    capture(s,a,b,{'affect_delta':{'joy':joy}},b['at'])
 s['book']={'name':'飞鸟集','progress':31}
 service.store.save(s)
-class server:
-    pass
-with make_server('127.0.0.1',0,application(service,dict(admin='testonly',device='fakephone')),handler_class=Silent) as httpd:
-    print(httpd.server_port,flush=True)
-    httpd.serve_forever()
+if __name__=='__main__':
+    with make_server('127.0.0.1',0,application(service,dict(admin='testonly',device='fakephone')),handler_class=Silent) as httpd:
+        print(httpd.server_port,flush=True)
+        httpd.serve_forever()
