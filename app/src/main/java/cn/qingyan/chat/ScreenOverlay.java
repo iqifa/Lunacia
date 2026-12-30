@@ -48,7 +48,7 @@ final class ScreenOverlay {
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setMaxWidth(dp(188));
         status.setPadding(dp(10),0,dp(8),0);
-        status.setText("轻言 · 准备中");
+        status.setText("Lunacia · 准备中");
         bar.addView(status,new LinearLayout.LayoutParams(-2,-2,1));
         stop = button("停止",0xffbc2748,v -> onStop.run());
         bar.addView(stop);
@@ -82,7 +82,7 @@ final class ScreenOverlay {
     }
 
     void status(int round, String caption) {
-        status.setText("轻言 " + round + "/" + ScreenGuard.MAX_ROUNDS + " · " + caption);
+        status.setText("Lunacia " + round + "/" + ScreenGuard.MAX_ROUNDS + " · " + caption);
     }
 
     void prompt(int round, String caption, String kind, Reply reply) {

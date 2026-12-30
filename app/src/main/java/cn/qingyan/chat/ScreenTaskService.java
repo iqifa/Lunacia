@@ -226,7 +226,7 @@ public final class ScreenTaskService extends AccessibilityService {
         void done() {
             if (current != this) return;
             release();
-            Toast.makeText(ScreenTaskService.this,"轻言已结束操控",Toast.LENGTH_SHORT).show();
+            Toast.makeText(ScreenTaskService.this,"Lunacia 已结束操控",Toast.LENGTH_SHORT).show();
             if (completion != null) completion.run();
         }
 

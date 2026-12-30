@@ -53,7 +53,7 @@ public final class CloudJob extends JobService {
 
     static void schedule(Context ctx) throws Exception {
         channels(ctx);
-        if (!allowed(ctx)) throw new StudyRemote.Problem("请在系统设置中允许轻言的云端新消息通知。");
+        if (!allowed(ctx)) throw new StudyRemote.Problem("请在系统设置中允许 Lunacia 的云端新消息通知。");
         JobInfo job = new JobInfo.Builder(ID, new ComponentName(ctx, CloudJob.class))
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
                 .setPeriodic(15 * 60 * 1000L).setPersisted(true).build();
@@ -111,7 +111,7 @@ public final class CloudJob extends JobService {
         channels(ctx);
         return new Notification.Builder(ctx,ONLINE)
                 .setSmallIcon(android.R.drawable.stat_notify_chat)
-                .setContentTitle("轻言 · 实时陪伴在线")
+                .setContentTitle("Lunacia · 实时陪伴在线")
                 .setContentIntent(openChat(ctx)).setOnlyAlertOnce(true).setOngoing(true).build();
     }
 
@@ -129,7 +129,7 @@ public final class CloudJob extends JobService {
                     !fresh.enabled || !allowed(ctx) || !inbox.shouldNotify(fresh.seen)) return;
             String text = inbox.pending > fresh.seen ? "有新的手机操控申请，点按查看。" : "收到她的新消息，点按查看。";
             Notification notification = new Notification.Builder(ctx,CHANNEL)
-                    .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("轻言")
+                    .setSmallIcon(android.R.drawable.stat_notify_chat).setContentTitle("Lunacia")
                     .setContentText(text).setCategory(Notification.CATEGORY_MESSAGE)
                     .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true)
                     .setContentIntent(openChat(ctx)).build();

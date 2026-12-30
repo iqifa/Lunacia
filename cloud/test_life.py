@@ -6,6 +6,15 @@ from unittest.mock import patch
 import mind, service, notebook, server, gateway
 from mind import DAY,HOUR,ZONE,Fault
 
+class CompanionName(unittest.TestCase):
+    def test_name_priority(self):
+        state={"settings":{"name":""}}
+        self.assertEqual(notebook.name(state),"Lunacia")
+        state["emergingName"]="小朵"
+        self.assertEqual(notebook.name(state),"小朵")
+        state["settings"]["name"]="初晴"
+        self.assertEqual(notebook.name(state),"初晴")
+
 class MultimodalGateway(unittest.TestCase):
     def model(self,protocol):
         return gateway.Gateway(dict(MODEL_ENDPOINT="https://example.invalid/v1/test",MODEL_KEY="test",
@@ -823,7 +832,7 @@ class EventTests(unittest.TestCase):
             reader=threading.Thread(target=lambda:frames.append(next(stream)))
             reader.start()
             self.assertTrue(ready.wait(2))
-            self.api("settings",patch={"name":"轻言"})
+            self.api("settings",patch={"name":"小朵"})
             reader.join(2)
             self.assertFalse(reader.is_alive())
         self.assertEqual(self.decode_events(frames)[0]["type"],"state")

@@ -47,7 +47,7 @@ def run():
     if opt.rotate_device: cfg["DEVICE_TOKEN"]=secrets.token_urlsafe(36)
     if opt.rotate_admin: cfg["ADMIN_TOKEN"]=secrets.token_urlsafe(36)
     if not (opt.empty or opt.rotate_device or opt.rotate_admin):
-        print("轻言 · 单人云端伙伴。初始为手动模式。管理台可以随时停用自动任务。")
+        print("Lunacia · 单人云端伙伴。初始为手动模式。管理台可以随时停用自动任务。")
         domain=input("HTTPS 域名，不含协议（仅本机测试直接回车）  ").strip().lower()
         if domain:
             if len(domain)>253 or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",domain):

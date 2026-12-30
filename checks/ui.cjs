@@ -64,6 +64,8 @@ async function run(browser){
  assert.equal(await $('#app,#choose,#model,#secret,#cloudEntry,#screenTask,#cloudAccessTab').count(),0);
  await response('status',null,{connected:false,origin:''});
  assert(await $('#cloudSetup').isVisible());assert(await $('#cloudTabs').isHidden());
+ assert.equal(await page.title(),'Lunacia');
+ assert.equal(await $('#cloudSetup h1').innerText(),'连接 Lunacia');
  await shot('setup');await noOverflow();
  await $('#cloudToken').fill(token);await click('#cloudPeek');assert.equal(await $('#cloudToken').getAttribute('type'),'text');
  for(const address of ['http://insecure.invalid/','https://me@host.invalid','https://host.invalid/api','https://host.invalid?x=1']){
@@ -78,6 +80,10 @@ async function run(browser){
  assert.equal(await $('#cloudState').innerText(),cloud.activity+' · '+cloud.mood);
  assert(await $('#cloudTalk').isVisible());assert.equal(await $('.cloud-mail').innerText(),'主动来信');
  assert.deepEqual(await $('#cloudTabs button').allInnerTexts(),['对话','动态','日记','设置']);
+ await response('refresh',{...cloud,name:''});
+ assert.equal(await $('#cloudName').innerText(),'Lunacia');
+ await response('refresh',cloud);
+ assert.equal(await $('#cloudName').innerText(),cloud.name);
  await shot('talk');await noOverflow();
  await $('.actions button').last().click();assert.deepEqual(await cmd(),{op:'copy',text:cloud.messages[2].text});
  await $('#cloudPrompt').fill('可以详细说说吗？');await click('#cloudSend');const first=await check('chat');

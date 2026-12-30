@@ -22,7 +22,7 @@
         <package android:name="com.google.android.apps.maps" />
     </queries>
     <application
-        android:label="轻言"
+        android:label="@string/app_name"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:usesCleartextTraffic="false"

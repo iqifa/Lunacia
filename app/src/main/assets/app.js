@@ -118,7 +118,7 @@ function request(action,params){
 function update(){
  const busy=!!waiting,syncing=waiting==='sync';
  $('cloudTalkTab').classList.toggle('has-news',unread);
- $('cloudName').textContent=snapshot&&snapshot.name||'轻言';
+ $('cloudName').textContent=snapshot&&snapshot.name||'Lunacia';
  $('cloudState').textContent=syncing?'正在同步…':waiting==='decision'?'正在处理申请…':!online?'尚未同步，点击刷新重试':
   [snapshot.paused?'已暂停':snapshot.activity,snapshot.mood].filter(Boolean).join(' · ')||'已连接';
  $('cloudState').classList.toggle('live',online&&!snapshot.paused);
@@ -308,7 +308,7 @@ function approval(r){
   if(r.kind==='screen_task'){
    row.appendChild(el('p','consent','同意后将向云端发送屏幕截图和控件信息，允许她操控手机，最长 8 分钟。可随时停止。'));
    row.appendChild(el('p','err unsupported','屏幕操控需要 Android 14 或更高版本。'));
-   control(row,'开启轻言屏幕操控无障碍服务','link access-link',()=>post({op:'accessibility'}));
+   control(row,'开启 Lunacia 屏幕操控无障碍服务','link access-link',()=>post({op:'accessibility'}));
   }
   control(tools,'拒绝','cloud-reject',()=>confirmBox('拒绝这次申请？','可以告诉她原因，也可以直接拒绝。','确认拒绝',note=>choose('reject',note),true));
   if(label)control(tools,'同意','cloud-grant',()=>choose('approve'));
@@ -331,7 +331,7 @@ function messages(){
   if(own){
    row.appendChild(el('div','bubble',m.text));row.appendChild(el('small','cloud-time',time(m.at)));
   }else{
-   const by=el('div','by');by.appendChild(icon('cloud'));by.appendChild(el('strong','',snapshot.name||'轻言'));
+   const by=el('div','by');by.appendChild(icon('cloud'));by.appendChild(el('strong','',snapshot.name||'Lunacia'));
    if(m.proactive)by.appendChild(el('span','cloud-mail','主动来信'));
    by.appendChild(el('small','cloud-time',time(m.at)));row.appendChild(by);
    const body=el('div','body');format(body,String(m.text||''));row.appendChild(body);

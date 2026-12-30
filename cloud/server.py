@@ -1,4 +1,4 @@
-"""Qingyan personal server. Run a single process per data directory."""
+"""Lunacia personal server. Run a single process per data directory."""
 import base64, json, os, secrets, re, sys, threading, time
 from pathlib import Path
 from http import HTTPStatus
@@ -105,7 +105,7 @@ def main():
         else:
             import fcntl
             fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
-    except OSError: raise SystemExit("此数据目录已有一个轻言服务。")
+    except OSError: raise SystemExit("此数据目录已有一个 Lunacia 服务。")
     store=Store(root/"life.db",key)
     engine=Service(store,Gateway(cfg))
     def worker():
@@ -115,7 +115,7 @@ def main():
             time.sleep(25)
     threading.Thread(target=worker,name="schedule",daemon=True).start()
     host=os.getenv("QINGYAN_BIND","127.0.0.1");port=int(os.getenv("QINGYAN_PORT","8787"))
-    print(f"Qingyan 3.0  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
+    print(f"Lunacia 3.0  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
     serve(application(engine,tokens),host=host,port=port,threads=12,connection_limit=40,
           channel_timeout=140,max_request_body_size=MAX_BODY,max_request_header_size=16384,
           inbuf_overflow=MAX_BODY+1,expose_tracebacks=False,clear_untrusted_proxy_headers=True)

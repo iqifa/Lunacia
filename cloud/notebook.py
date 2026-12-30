@@ -7,7 +7,7 @@ def dump(x):
     return json.dumps(x,ensure_ascii=False,separators=(",",":"))
 
 def name(s):
-    return s["settings"]["name"] or s.get("emergingName") or "轻言"
+    return s["settings"]["name"] or s.get("emergingName") or "Lunacia"
 
 def profile(s,t):
     p=s["settings"]

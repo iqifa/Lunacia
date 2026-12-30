@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';base-uri 'none'">
-<title>轻言 · 动机实验室</title><style>:root {
+<title>Lunacia · 动机实验室</title><style>:root {
   --ink: #22253a;
   --minor: #696f86;
   --faint: #85899c;
@@ -350,11 +350,11 @@ dialog .row h2 {word-break: break-word}
 #notes{padding-top:14px;color:var(--minor)}.lab .btn{flex-shrink:0}input[type=checkbox]{accent-color:var(--accent)}
 @media(max-width:720px){.lab{padding:18px 12px 30px}.lab h1{font-size:22px}.lab .sliders{gap:14px}.lab .grid{grid-template-columns:1fr}.lab-top{margin-bottom:16px}.lab .btn{padding:7px 12px}}
 </style></head><body><div class="lab">
-<div class="lab-top"><div><div class="label">轻言 2.0　/　离线体验</div><h1>动机会怎样变化？</h1></div><button id="reset" class="btn" type="button">恢复初始值</button></div>
+<div class="lab-top"><div><div class="label">Lunacia 3.0　/　离线体验</div><h1>动机会怎样变化？</h1></div><button id="reset" class="btn" type="button">恢复初始值</button></div>
 <div class="grid"><section class="card"><div class="card-title"><h2>动机分布</h2><span id="summary" class="badge violet"></span></div>
 <div id="chart"></div><div class="key"><span>当前</span><span>活动后</span></div></section>
 <section class="card"><div class="card-title"><h2>模拟一段经历</h2></div>
-<p class="muted">先经过一段空闲时间，再做一件事。试试把阅读换成聊天，观察不同动机的变化。</p>
+<p class="muted">先选择空闲时间，再试试阅读或聊天。这里按固定规则模拟。云端还会参考模型建议，每项动机单次最多增减 25 点。</p>
 <div class="sim-controls"><label>活动<select id="event"></select></label><label><span id="span"></span><input type="range" value="9" min="0" max="24" step="1" id="hours"></label></div>
 <div class="sim-list" id="result"></div>
 <small>每行依次显示当前值、静置后的值、事件增减和最终值。</small>

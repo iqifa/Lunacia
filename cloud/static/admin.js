@@ -258,7 +258,7 @@
     const p=state.settings,u=state.usage;
     const head=add(page,'div','card summary');
     const main=add(head,'div'), strip=add(main,'div','strap');
-    add(strip,'strong','',state.name||'轻言');
+    add(strip,'strong','',state.name||'Lunacia');
     const status=p.paused?'已暂停':!state.modelReady?'待配置':p.auto?'自动运行':'手动运行';
     badge(strip,state.busy && !p.paused?'正在处理':status,p.paused?'warn':state.busy || p.auto && state.modelReady?'good':'violet');
     add(main,'h2','',state.activity||'等待交流');
@@ -468,7 +468,7 @@
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
-    toggle(auth,'phone','申请手机操作','批准后，云端模型可查看截图并操作手机。通过通讯软件发送消息或付款前需再次确认。');
+    toggle(auth,'phone','申请手机操作','批准后，云端模型可查看截图并操作手机。发送和付款的再次确认依赖模型识别，可能漏判。请勿用于敏感操作。');
     finish();
     const grid=add(page,'div','grid');
     const book=add(grid,'section','card controls');

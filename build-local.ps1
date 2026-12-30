@@ -7,7 +7,7 @@ param(
   [switch] $Preview
 )
 $ErrorActionPreference = 'Stop'
-function Invoke-QingyanTool {
+function Invoke-LunaciaTool {
     param([string]$File, [string[]]$Arguments)
     & $File @Arguments
     if ($LASTEXITCODE -ne 0) { throw "$File exited with code $LASTEXITCODE" }
@@ -34,20 +34,18 @@ $bin = "$Jdk\bin"
 $package = 'cn.qingyan.chat'
 $definition = [IO.File]::ReadAllText("$main\AndroidManifest.xml").Replace('<manifest ', "<manifest package=""$package"" ")
 if ($Preview) {
-    $mainLabel = [string]::new([char[]]@(0x8F7B,0x8A00))
-    $previewLabel = [string]::new([char[]]@(0x8F7B,0x8A00,0x4F53,0x9A8C,0x7248))
-    $definition = $definition.Replace('package="cn.qingyan.chat"','package="cn.qingyan.chat.preview"').Replace('android:name=".','android:name="cn.qingyan.chat.').Replace("android:label=""$mainLabel""","android:label=""$previewLabel""")
+    $definition = $definition.Replace('package="cn.qingyan.chat"','package="cn.qingyan.chat.preview"').Replace('android:name=".','android:name="cn.qingyan.chat.').Replace('android:label="@string/app_name"','android:label="@string/app_name_preview"')
 }
 [IO.File]::WriteAllText("$build\AndroidManifest.xml",$definition,[Text.UTF8Encoding]::new($false))
-Invoke-QingyanTool "$Tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$build\res.zip")
-Invoke-QingyanTool "$Tools\aapt2.exe" @('link','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--version-code','4','--version-name','3.0.0','--manifest',"$build\AndroidManifest.xml",'-A',"$main\assets",'-o',"$build\raw.apk","$build\res.zip")
+Invoke-LunaciaTool "$Tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$build\res.zip")
+Invoke-LunaciaTool "$Tools\aapt2.exe" @('link','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--version-code','4','--version-name','3.0.0','--manifest',"$build\AndroidManifest.xml",'-A',"$main\assets",'-o',"$build\raw.apk","$build\res.zip")
 $sources=(Get-ChildItem -Recurse -LiteralPath "$main\java" -Filter '*.java').FullName
 $null=New-Item -ItemType Directory -Path "$build\classes","$build\dex"
-Invoke-QingyanTool "$bin\javac.exe" (@('-J-Duser.language=en','-encoding','UTF-8','-g:none','-source','8','-target','8','-bootclasspath',"$android;$Tools\core-lambda-stubs.jar",'-d',"$build\classes") + $sources)
-Invoke-QingyanTool "$bin\jar.exe" @('cf',"$build\classes.jar",'-C',"$build\classes",'.')
-Invoke-QingyanTool "$bin\java.exe" @('-cp',"$Tools\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','26','--lib',$android,'--output',"$build\dex","$build\classes.jar")
-Invoke-QingyanTool "$bin\jar.exe" @('uf',"$build\raw.apk",'-C',"$build\dex",'classes.dex')
-Invoke-QingyanTool "$Tools\zipalign.exe" @('-p','4',"$build\raw.apk","$build\aligned.apk")
+Invoke-LunaciaTool "$bin\javac.exe" (@('-J-Duser.language=en','-encoding','UTF-8','-g:none','-source','8','-target','8','-bootclasspath',"$android;$Tools\core-lambda-stubs.jar",'-d',"$build\classes") + $sources)
+Invoke-LunaciaTool "$bin\jar.exe" @('cf',"$build\classes.jar",'-C',"$build\classes",'.')
+Invoke-LunaciaTool "$bin\java.exe" @('-cp',"$Tools\lib\d8.jar",'com.android.tools.r8.D8','--release','--min-api','26','--lib',$android,'--output',"$build\dex","$build\classes.jar")
+Invoke-LunaciaTool "$bin\jar.exe" @('uf',"$build\raw.apk",'-C',"$build\dex",'classes.dex')
+Invoke-LunaciaTool "$Tools\zipalign.exe" @('-p','4',"$build\raw.apk","$build\aligned.apk")
 $keyFile="$Destination\local.p12"
 $passFile="$Destination\local.pass"
 # Preserve this directory privately for future updates. Never distribute the signing material.
@@ -57,11 +55,11 @@ if (!(Test-Path -LiteralPath $keyFile)) {
     $rng.GetBytes($bytes)
     $rng.Dispose()
     [IO.File]::WriteAllText($passFile,[Convert]::ToBase64String($bytes),[Text.Encoding]::ASCII)
-    Invoke-QingyanTool "$bin\keytool.exe" @('-genkeypair','-noprompt','-keystore',$keyFile,'-storetype','PKCS12','-storepass:file',$passFile,'-keypass:file',$passFile,'-alias','qingyan','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Qingyan Personal Build')
+    Invoke-LunaciaTool "$bin\keytool.exe" @('-genkeypair','-noprompt','-keystore',$keyFile,'-storetype','PKCS12','-storepass:file',$passFile,'-keypass:file',$passFile,'-alias','qingyan','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Lunacia Personal Build')
 }
-$apk=if ($Preview) { "$Destination\Qingyan-3.0-preview.apk" } else { "$Destination\Qingyan-3.0.apk" }
-Invoke-QingyanTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'sign','--ks',$keyFile,'--ks-key-alias','qingyan','--ks-pass',"file:$passFile",'--v4-signing-enabled','false','--out',$apk,"$build\aligned.apk")
-Invoke-QingyanTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
-Invoke-QingyanTool "$Tools\zipalign.exe" @('-c','-p','4',$apk)
-Invoke-QingyanTool "$Tools\aapt2.exe" @('dump','badging',$apk)
+$apk=if ($Preview) { "$Destination\Lunacia-3.0-preview.apk" } else { "$Destination\Lunacia-3.0.apk" }
+Invoke-LunaciaTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'sign','--ks',$keyFile,'--ks-key-alias','qingyan','--ks-pass',"file:$passFile",'--v4-signing-enabled','false','--out',$apk,"$build\aligned.apk")
+Invoke-LunaciaTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
+Invoke-LunaciaTool "$Tools\zipalign.exe" @('-c','-p','4',$apk)
+Invoke-LunaciaTool "$Tools\aapt2.exe" @('dump','badging',$apk)
 Get-FileHash -LiteralPath $apk -Algorithm SHA256

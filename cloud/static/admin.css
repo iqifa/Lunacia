@@ -119,7 +119,17 @@ aside {
   padding: 32px 17px 20px;
   z-index: 4;
 }
-aside .brand {padding-left: 10px}
+@media (min-width: 881px) {
+  aside .brand {
+    display: grid;
+    grid-template-columns: 38px auto;
+    gap: 3px 10px;
+    padding-left: 10px;
+    line-height: 1.1;
+  }
+  aside .brand svg {grid-row: 1 / 3; width: 38px; height: 38px}
+  aside .brand span {grid-column: 2; padding-left: 0; border: none; font-size: 12px; letter-spacing: .08em}
+}
 nav {display: grid; gap: 7px; margin-top: 49px}
 nav button {font-size: 14px; gap: 13px; padding: 14px 17px; color: #62687c; justify-content: flex-start}
 nav button[aria-current] {color: var(--accent); background: var(--soft); font-weight: 650}

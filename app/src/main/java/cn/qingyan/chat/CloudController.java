@@ -371,7 +371,7 @@ final class CloudController {
         if ("screen_task".equals(action.kind)) {
             if (Build.VERSION.SDK_INT < 34) throw error("屏幕操控需要 Android 14 或更高版本。");
             if (!ScreenTaskService.connected())
-                throw error("请在系统无障碍设置中开启「轻言屏幕操控」，再点同意。");
+                throw error("请在系统无障碍设置中开启「Lunacia 屏幕操控」，再点同意。");
             if (ScreenTaskService.running()) throw error("请先停止当前的屏幕操控。");
             startScreen(p,action,now);
         } else openLegacy(p,action,now);
@@ -397,7 +397,7 @@ final class CloudController {
                     screen.getString("goal"),screen.optString("target"),refresh));
         } finally {
             if (!started) {
-                String reason = "屏幕操控未能启动，请确认轻言在前台且无障碍服务已连接。";
+                String reason = "屏幕操控未能启动，请确认 Lunacia 在前台且无障碍服务已连接。";
                 String session = response.optString("sessionId");
                 JSONObject stop = session.isEmpty() ? PhoneAction.decision(action.id,"revoke")
                         : stopCommand(session,reason);
@@ -461,7 +461,7 @@ final class CloudController {
                     : "未打开目标，云端状态未更新。请刷新并撤销授权。");
         }
         complete("decision",p,updated,launched ? "已打开目标，后续操作由你完成。"
-                : "未打开目标，已撤销授权。请确认应用已安装且轻言在前台。");
+                : "未打开目标，已撤销授权。请确认应用已安装且 Lunacia 在前台。");
     }
 
     private Intent launch(String... packages) throws Exception {

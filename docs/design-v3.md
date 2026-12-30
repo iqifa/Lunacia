@@ -1,11 +1,11 @@
-# Lunacia 3.0（轻言）设计方案与实施规范
+# Lunacia 3.0 设计方案与实施规范
 
 > 本文档汇总主对话与 `/grill-me` 梳理定案，作为第 1 步（云端重构）与第 2 步（手机端重构）的唯一设计与协议基准。
 
 ## 1. 核心产品形态
 
 - **统一云端大脑**：真正的「她」完全运行在云端（人格、记忆、情绪、动机、内心思考、日记、自主活动、看手机截图决策全部由云端单一多模态模型承担）。
-- **手机端为纯粹窗口、眼睛和手**：打开轻言直接进入「只和她聊」的专属云端对话，不再维护本地直连聊天模型与独立屏幕任务表单。
+- **手机端为纯粹窗口、眼睛和手**：打开 Lunacia直接进入「只和她聊」的专属云端对话，不再维护本地直连聊天模型与独立屏幕任务表单。
 - **实时到达与中途交互**：
   - 手机与云端保持轻量实时长连接（SSE）+ Android 双通知通道（静默保活通道可折叠隐藏图标 + 正常消息/申请弹窗通道）。
   - 聊天消息内直接嵌入「同意 / 拒绝」操作卡片（拒绝时可选填理由，回流云端大脑触发她按性格即时反应）。
@@ -101,20 +101,20 @@
 
 ## 3. 第 2 步：手机端重构规范（`app/` 与 `checks/`）
 
-> **实现约束**：Android 客户端保持 **纯 Java 8 + Android SDK（compileSdk 35 / targetSdk 35 / minSdk 26）+ `org.json`**，不引入任何第三方依赖库；必须能通过本地脚本 `build-local.ps1`（常规版与 `-Preview` 体验版）无报错编译打包与签名。版本号升级至 `versionCode = 4`、`versionName = "3.0.0"`（同步更新 `app/build.gradle` 和 `build-local.ps1` 输出文件名 `Qingyan-3.0.apk` / `Qingyan-3.0-preview.apk`）。
+> **实现约束**：Android 客户端保持 **纯 Java 8 + Android SDK（compileSdk 35 / targetSdk 35 / minSdk 26）+ `org.json`**，不引入任何第三方依赖库；必须能通过本地脚本 `build-local.ps1`（常规版与 `-Preview` 体验版）无报错编译打包与签名。版本号升级至 `versionCode = 4`、`versionName = "3.0.0"`（同步更新 `app/build.gradle` 和 `build-local.ps1` 输出文件名 `Lunacia-3.0.apk` / `Lunacia-3.0-preview.apk`）。
 
 ### 3.1 纯云端单主界面（移除本地直连聊天与独立屏幕任务表单）
 
 - **主界面结构（`app/src/main/assets/index.html`、`app.css`、`app.js`）**：
   - 彻底移除首页的「本地直连模型聊天」、模型供应商选择/配置页、`providers.json` 本地密钥流程，以及独立的「屏幕任务」表单入口。
-  - 打开轻言直接进入 **「和她的云端对话」**（若尚未连接服务器，则直接显示简洁的云端连接配置页：HTTPS 服务器地址 + 设备令牌）。
+  - 打开 Lunacia直接进入 **「和她的云端对话」**（若尚未连接服务器，则直接显示简洁的云端连接配置页：HTTPS 服务器地址 + 设备令牌）。
   - 顶部显示她的名字、实时状态与心情（`activity` · `mood`），并保留清晰顶栏切换：**对话 / 动态 / 日记 / 设置**（不再保留单独的「权限」标签页）。
   - **动态页**：展示 `activities` 与「一起读书」（上传 TXT/MD/EPUB、阅读进度、移除书籍）。
   - **日记页**：展示 `diary` 列表与「请求分享」功能（严禁展示未分享私人日记正文）。
   - **设置页**：
     - 云端连接信息（修改服务器/令牌、断开连接）；
     - **后台实时连接与消息提醒**开关（控制 `CloudStreamService` 与双通知通道）；
-    - **屏幕操控无障碍状态卡片**：实时显示「轻言屏幕操控」无障碍服务是否已连接（Android 14+），提供一键跳转系统无障碍设置按钮，以及可选跳转应用通知/电池优化设置按钮（方便在 ColorOS 上折叠保活通道图标与允许后台运行）。
+    - **屏幕操控无障碍状态卡片**：实时显示「Lunacia 屏幕操控」无障碍服务是否已连接（Android 14+），提供一键跳转系统无障碍设置按钮，以及可选跳转应用通知/电池优化设置按钮（方便在 ColorOS 上折叠保活通道图标与允许后台运行）。
 - **聊天内嵌操控申请卡片与拒绝理由闭环**：
   - 聊天消息若关联 `msg.requestId`，直接在该条助手消息气泡下方渲染内嵌操控卡片；若存在尚未关联聊天消息的独立申请（例如她自主发起的 `phone` 申请，无 `messageId` 或对应消息不在当前窗口内），在聊天流末尾（或待处理区）同样渲染卡片，确保不会漏看。
   - `pending` 状态的申请卡片显示操作类型、目标与理由，提供 **「同意」** 与 **「拒绝」** 两个按钮（**去掉旧版 1/5/10 分钟原生弹窗**）：
@@ -132,7 +132,7 @@
   - 新增 `streamEvents(String origin, String token, long sinceSeq, EventListener listener)`（`GET <origin>/api/events?since=<seq>`，携带 `Authorization: Bearer <token>` 与 `Accept: text/event-stream`），逐行解析 SSE `id:`、`event:`、`data:` 与 `: ping` 心跳，支持可靠中断与关闭。
   - `request()` 的读超时对 `chat`、`decision`（含拒绝性格回应）、`screen_step` 均给予充足超时（如 90s–120s），避免多模态看屏推理误判超时；兼容 `screen_step` 响应体积与字段。
 - **双通知通道（类微信体验，不依赖外网代理）**：
-  - **通道 1（保活在线通道）**：`cloud_online_v3`，名称 `在线状态（可折叠隐藏图标）`，`NotificationManager.IMPORTANCE_MIN`，静默无声音无震动，仅用于前台服务防 ColorOS 冻结，文案简洁（如「轻言 · 实时陪伴在线」）。
+  - **通道 1（保活在线通道）**：`cloud_online_v3`，名称 `在线状态（可折叠隐藏图标）`，`NotificationManager.IMPORTANCE_MIN`，静默无声音无震动，仅用于前台服务防 ColorOS 冻结，文案简洁（如「Lunacia · 实时陪伴在线」）。
   - **通道 2（消息与申请通道）**：`cloud_messages_v3`，名称 `她的消息与申请`，`NotificationManager.IMPORTANCE_HIGH`，正常弹窗提醒；收到新的助手/主动消息或新的 `pending` 手机操控申请时弹出通知，点击直达 `MainActivity` 聊天界面（携带对应动作/打开聊天）。
 - **后台实时连接服务（`CloudStreamService.java`）**：
   - 在 `AndroidManifest.xml` 中声明 `FOREGROUND_SERVICE` 与 `FOREGROUND_SERVICE_REMOTE_MESSAGING` 权限，并注册 `CloudStreamService`（`android:exported="false"`，`android:foregroundServiceType="remoteMessaging"`）。
@@ -156,16 +156,16 @@
     1. 通过 `takeScreenshotOfWindow`（失败/受限时自动降级全屏 `takeScreenshot(Display.DEFAULT_DISPLAY, ...)`）截屏，缩放压缩为清晰适中的 JPEG（例如长边 ≤1080px、质量 70，严格远小于 4MB）并 Base64 编码；同时调用 `ScreenWindow.inspect` 采集当前包名、应用名、屏幕宽高与精简控件列表（`nodes`，保留 `edit`/`scroll`/`click`，**无任何隐私词或 App 黑名单拦截**）。
     2. 发送 `op: "screen_step"`（携带 `sessionId`、`image: {mime:"image/jpeg", data}`、`pkg`、`appLabel`、`nodes`、`screen`、`lastActionResult` 以及如有用户回复时的 `userReply` / `confirmed`）。
     3. 按云端返回 `decision` 处理：
-       - **`act`**：更新右上角状态胶囊（`轻言 N/30 · caption`），执行 `action`（支持全部 9 种：`open_app` / `click` / `tap` / `input` / `scroll_forward` / `scroll_backward` / `back` / `home` / `wait`），记录 `lastActionResult`，等待界面稳定后进入下一轮。
+       - **`act`**：更新右上角状态胶囊（`Lunacia N/30 · caption`），执行 `action`（支持全部 9 种：`open_app` / `click` / `tap` / `input` / `scroll_forward` / `scroll_backward` / `back` / `home` / `wait`），记录 `lastActionResult`，等待界面稳定后进入下一轮。
        - **`ask`**：暂停循环，展开 **顶部轻悬浮气泡卡片**（基于无障碍服务自带 `TYPE_ACCESSIBILITY_OVERLAY`，无需额外悬浮窗权限），展示她的 `caption` 问题、文本输入框与按钮 **「发送回复」 / 「继续」 / 「结束操控」**。展开输入时临时去掉 `FLAG_NOT_FOCUSABLE` 允许打字，提交后立即恢复 `FLAG_NOT_FOCUSABLE` 收起卡片并用 `userReply` 继续下一轮 `screen_step`。
        - **`confirm`**：暂停循环，展开 **顶部轻悬浮气泡卡片**，醒目标注确认类别（`send_message` →「确认发送消息」；`payment` →「确认付款 / 转账」），展示她的 `caption` 详情、可选附言输入框与按钮 **「确认执行」**（`confirmed: true`）/ **「拒绝这步」**（`confirmed: false` + 可选 `userReply`，不杀会话，交给云端大脑调整）。
        - **`done`**：收起悬浮窗，回调 `CloudController` 触发同步（聊天里立刻出现她的回复与结果），弹出简短 Toast 提示。
 - **随时急停与异常收尾**：
-  - 右上角常驻紧凑 **「停止」** 按钮；用户点击停止、收到息屏广播、服务断开、或从轻言聊天页点「停止操控」时，均立即收起悬浮窗并在后台向云端发送 `op: "screen_stop"`（带 `sessionId` 与 `reason`），确保云端会话及时结束、绝不挂死。
+  - 右上角常驻紧凑 **「停止」** 按钮；用户点击停止、收到息屏广播、服务断开、或从 Lunacia 聊天页点「停止操控」时，均立即收起悬浮窗并在后台向云端发送 `op: "screen_stop"`（带 `sessionId` 与 `reason`），确保云端会话及时结束、绝不挂死。
 
 ### 3.4 第 2 步验收标准
 
-1. **构建与签名**：使用本地工具链执行 `build-local.ps1`（常规版）与 `build-local.ps1 -Preview`（体验版），均 0 警告报错地生成并验签 `Qingyan-3.0.apk` 与 `Qingyan-3.0-preview.apk`（`versionCode=4`, `versionName=3.0.0`，应用名分别为「轻言」和「轻言体验版」）。
+1. **构建与签名**：使用本地工具链执行 `build-local.ps1`（常规版）与 `build-local.ps1 -Preview`（体验版），均 0 警告报错地生成并验签 `Lunacia-3.0.apk` 与 `Lunacia-3.0-preview.apk`（`versionCode=4`, `versionName=3.0.0`，应用名分别为「Lunacia」和「Lunacia 体验版」）。
 2. **语法与单元测试**：
    - `node --check app/src/main/assets/app.js` 通过；
    - 更新并跑通 `checks/` 下的 JVM 单元测试（如 `StudyRemoteTest` 覆盖 SSE 解析与 `screen_step` 协议、`ScreenGuardTest`、`BookReaderTest` 等，确保全部编译并通过）；

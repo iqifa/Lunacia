@@ -158,7 +158,7 @@ public final class MainActivity extends Activity {
             try {
                 ClipboardManager clip = getSystemService(ClipboardManager.class);
                 if (clip != null) {
-                    clip.setPrimaryClip(ClipData.newPlainText("轻言",value));
+                    clip.setPrimaryClip(ClipData.newPlainText("Lunacia",value));
                     if (Build.VERSION.SDK_INT < 33) send("toast","已复制");
                 }
             } catch (RuntimeException unavailable) {
@@ -193,7 +193,7 @@ public final class MainActivity extends Activity {
             try {
                 startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package",getPackageName(),null)));
-            } catch (RuntimeException ignored) { send("toast","请在系统设置中搜索轻言。"); }
+            } catch (RuntimeException ignored) { send("toast","请在系统设置中搜索 Lunacia。"); }
         }
     }
 
