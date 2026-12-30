@@ -210,7 +210,7 @@
       else b.removeAttribute('aria-current');
     });
     $('#wake').hidden=active!=='home';
-    $('#wake').disabled=p.paused || !state.modelReady || state.busy;
+    $('#wake').disabled=p.paused || !state.modelReady || !!(state.jobs?.study && state.jobs?.activity);
     $('#halt').disabled=p.paused;
     const message=p.paused?'已全局暂停。可在安全控制中恢复。':!state.modelReady?'云端模型尚未配置，暂时无法运行。':'';
     $('#warning').hidden=!message;
@@ -263,13 +263,15 @@
     badge(strip,state.busy && !p.paused?'正在处理':status,p.paused?'warn':state.busy || p.auto && state.modelReady?'good':'violet');
     add(main,'h2','',state.activity||'等待交流');
     add(main,'p','',u.model||'未连接模型');
+    const lanes=Object.values(state.jobs||{});
+    if(lanes.length>1) add(main,'p','',lanes.join(' · '));
     function metric(glyph,label,value,note) {
       const block=add(head,'div');
       add(block,'small','',label).prepend(icon(glyph));
       add(block,'h2','',value);
       add(block,'p','',note);
     }
-    metric('mood','当前心情',state.mood||'—',(state.memories||[]).length+' 条长期记忆');
+    metric('mood','当前心情',state.mood||'—',(state.memories||[]).length+' 条长期记忆 · '+(state.pendingTurns||0)+' 轮待整理');
     metric('clock','下次运行',state.next?at(state.next):'未安排',p.minGap+'–'+p.maxGap+' 分钟间隔');
     const grid=add(page,'div','grid home-grid');
     radar(card(grid,'动机分布','调整动机',()=>go('profile','drives')));
@@ -283,6 +285,28 @@
     meter(bill,'今日自主调用',u.todayCalls,p.dailyCalls,'teal');
     meter(bill,'今日主动消息',u.todayMessages,p.dailyMessages,'gold');
     add(budget,'small','','含 API 估算 '+currency(u.cost)+' 和固定开销 '+currency(p.baseCost)+'，实际费用以服务商账单为准。');
+    const focus=card(page,'兴趣与经历','编辑公开兴趣',()=>go('profile','settings'));
+    add(focus,'p','muted','近 14 天内有新经历的主题会逐渐积累分数。刚接触过的主题先放一放。只有你填写的公开兴趣可以用于云端网页搜索。');
+    if (state.memoryNotice) add(focus,'p','notice',state.memoryNotice);
+    if (state.writingUntil) add(focus,'p','notice','相似创作暂缓至 '+at(state.writingUntil)+'。有了新素材可以提前继续。');
+    const topics=add(focus,'div','topic-list');
+    if(!state.topics?.length) add(focus,'p','muted','还没有兴趣记录。阅读和创作可以逐渐形成新的兴趣。');
+    for (const topic of (state.topics||[]).slice(0,6)) {
+      const item=add(topics,'div','topic-item');
+      const meta=add(item,'div','strap');
+      badge(meta,topic.public?'公开':'自主形成',topic.public?'good':'violet');
+      add(meta,'strong','',topic.name);
+      const from=topic.source==='phone'?'手机探索':state.eventNames[topic.source];
+      add(item,'small','muted',[topic.score+' 分',topic.count+' 次经历',from||'起始兴趣',
+          topic.cooling?'稍后再聊':''].filter(Boolean).join(' · '));
+    }
+    if (state.screen?.status==='running' && state.screen.scope) {
+      const running=state.screen, scope=running.scope;
+      const device=card(page,scope.mode==='explore'?'手机 · 自由探索':'手机 · 指定任务');
+      add(device,'p','muted',running.goal);
+      add(device,'p','',scope.apps.join('、')+' · '+running.round+'/'+running.maxRounds+' 轮 · 至 '+
+          at(running.startedAt+running.maxDurationMs)+(scope.audio?' · 允许媒体声音':' · 仅画面'));
+    }
     const thoughts=card(page,'近期思路','今日思考日志',()=>go('records','thoughtLog'));
     add(thoughts,'p','muted','最多保留最近 3 条简短思路供后续对话和行动参考。仅管理员可见。');
     if (!state.workingThoughts?.length) empty(thoughts,'暂无近期思路');
@@ -468,7 +492,8 @@
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
-    toggle(auth,'phone','申请手机操作','批准后，云端模型可查看截图并操作手机。发送和付款的再次确认依赖模型识别，可能漏判。请勿用于敏感操作。');
+    toggle(auth,'phone','申请手机操作','指定任务和自由探索都要在手机上选择应用与时限。识别到发送、付款等敏感操作时会结束操控。识别可能遗漏，请避开敏感页面。');
+    add(auth,'p','muted',state.features?.audio?'已配置 Gemini 视听模型。应用内声音须在手机端单独授权。':'默认使用聊天模型分析画面，需支持图片。尚未配置应用声音。');
     finish();
     const grid=add(page,'div','grid');
     const book=add(grid,'section','card controls');
@@ -542,16 +567,23 @@
       if (['associate','create','goal'].includes(r.kind))
         add(body,'p','muted','这是云端生成的文字。本轮没有读取手机屏幕或操作手机。');
       if (r.kind==='phone') add(body,'p','muted','这是当时的操作记录，当前手机画面可能已经改变。');
+      if (r.interest) add(body,'p','muted','关联兴趣 · '+r.interest);
+      if (r.outcome) add(body,'p','muted','执行情况 · '+({completed:'已完成',incomplete:'未确认完成',handoff:'交还本人',stopped:'已停止'}[r.outcome]||'已结束'));
+      if (r.kind==='phone'&&r.outcome) {
+        const signal={advancing:'进度推进',pause_control:'检测到暂停键',active_audio:'检测到媒体声音'}[r.playbackEvidence];
+        add(body,'p','muted',[signal||'无播放状态证据',(r.observations||0)+' 次双帧观察',(r.audioClips||0)+' 段有效声音'].join(' · '));
+      }
       if (r.kind==='web'&&r.query) add(body,'p','muted','本次搜索词 · '+r.query);
     }
     if (type==='memories') add(meta,'small','','重要度 '+r.importance);
     if (type==='requests') {
       if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
+      if (r.mode) add(body,'p','','来源 · '+(r.mode==='explore'?'自主申请':'对话任务'));
       if (r.target) add(body,'p','','目标 · '+r.target);
       if (r.reason && r.text!==r.reason) add(body,'p','','理由 · '+r.reason);
       if (r.rejectReason) add(body,'p','','拒绝理由 · '+r.rejectReason);
       if (r.result) add(body,'p','detail','执行结果：\n'+r.result);
-      add(body,'p','notice','审批仅可在手机上完成。删除可使未执行的申请失效。');
+      add(body,'p','notice','审批仅可在手机上完成。删除会收回本次授权，手机下一次核对时停止。');
     }
     if (r.text) add(body,'p','detail',r.text);
   }

@@ -1,7 +1,8 @@
 """Strict outbound adapters. Only the operator chooses the model origin."""
-import base64, http.client, html, json, os, re, math
+import base64, http.client, html, io, json, os, re, math, struct, wave
 from urllib.parse import urlsplit, urlencode, parse_qs, quote as urlquote
 from mind import Fault, clean
+import streaming
 
 MAX_IMAGE_BYTES=4*1024*1024
 IMAGE_TYPES=("image/jpeg","image/png","image/webp")
@@ -30,6 +31,22 @@ def normalize_images(images):
         if size>MAX_IMAGE_BYTES: raise Fault("单张图片不能超过 4 MB。",413)
         parts.append((mime,data))
     return parts
+
+def audio_wav(pcm,ms=8000):
+    """Validate short 16 kHz mono PCM and wrap it in memory. Discard silent clips."""
+    if not isinstance(pcm,str) or len(pcm)>341336:
+        raise Fault("声音片段过大或格式有误。")
+    try: raw=base64.b64decode(pcm,validate=True)
+    except ValueError: raise Fault("声音片段编码有误。") from None
+    if len(raw)%2 or not 16000<=len(raw)<=min(8000,ms+250)*32:
+        raise Fault("声音片段时长无效。")
+    if sum(1 for (n,) in struct.iter_unpack("<h",raw) if abs(n)>80)<len(raw)//200:
+        raise Fault("没有取得可辨别的应用声音。")
+    buf=io.BytesIO()
+    with wave.open(buf,"wb") as out:
+        out.setparams((1,2,16000,0,"NONE","not compressed"))
+        out.writeframes(raw)
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 def encode(x):
     return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf8")
@@ -67,12 +84,18 @@ def parse_result(txt):
     return {"text":txt,"_plain":True}
 
 class Gateway:
+    streaming=True
     def __init__(self,config):
         self.endpoint=config.get("MODEL_ENDPOINT","")
         self.key=config.get("MODEL_KEY","")
         self.model=config.get("MODEL_ID","")
         self.protocol=config.get("MODEL_PROTOCOL","openai")
         self.tavily=config.get("TAVILY_KEY","")
+        self.av_model=config.get("AV_MODEL_ID","")
+        self.av_key=config.get("AV_MODEL_KEY","")
+        self.av_cost=float(config.get("AV_CNY_PER_CALL") or 0)
+        self.av_ready=bool(self.av_key and re.fullmatch(r"gemini-[a-zA-Z0-9.-]{1,110}",self.av_model)
+                           and 0<self.av_cost<1000)
         self.input=float(config.get("INPUT_CNY_PER_MILLION") or 0)
         self.output=float(config.get("OUTPUT_CNY_PER_MILLION") or 0)
         self.search_cost=float(config.get("SEARCH_CNY_PER_CALL") or 0)
@@ -84,6 +107,27 @@ class Gateway:
         self.search_ready=True
         if not self.tavily_ready: self.search_cost=0.0
 
+    def prepare_av(self,prompt,images,pcm=None,ms=8000):
+        """Prepare a single explicitly configured phone turn without making a request."""
+        if not self.av_ready: raise Fault("尚未配置手机视听模型。",409)
+        frames=normalize_images(images)
+        parts=[{"text":prompt}]+[{"inlineData":{"mimeType":kind,"data":data}} for kind,data in frames]
+        if pcm is not None:
+            if len(frames)!=2: raise Fault("声音必须附带同一段的两帧画面。")
+            parts.append({"inlineData":{"mimeType":"audio/wav","data":audio_wav(pcm,ms)}})
+        body={"contents":[{"role":"user","parts":parts}],
+              "generationConfig":{"responseMimeType":"application/json","maxOutputTokens":2048}}
+        url="https://generativelanguage.googleapis.com/v1beta/models/"+self.av_model+":generateContent"
+        def call():
+            reply=fetch(url,{"x-goog-api-key":self.av_key},body)
+            try:
+                txt="".join(p.get("text","") for p in reply["candidates"][0]["content"]["parts"]
+                            if not p.get("thought"))
+            except (AttributeError,TypeError,IndexError,KeyError):
+                raise Fault("视听模型没有返回可用结果。",502) from None
+            return parse_result(txt), self.av_cost
+        return call
+
     def _estimate(self,prompt,cap,count):
         # Deliberately conservative pre-authorisation for unknown tokenisers.
         tokens=len(prompt.encode("utf8"))+160+1500*count
@@ -92,7 +136,7 @@ class Gateway:
     def quote(self,prompt,cap,images=None):
         return self._estimate(prompt,cap,len(normalize_images(images)))
 
-    def ask(self,prompt,cap,images=None):
+    def ask(self,prompt,cap,images=None,*,emit=None):
         if not self.ready: raise Fault("请先在服务端设置模型、密钥和单价。",503)
         limit=max(cap,4096)
         parts=normalize_images(images)
@@ -120,7 +164,8 @@ class Gateway:
                 body["thinking"]={"type":"disabled"}
             elif host=="api.moonshot.cn" and self.model.startswith("kimi-k3"):
                 body["reasoning_effort"]="low"
-        response=fetch(self.endpoint,hdr,body)
+        response=(streaming.request(self.endpoint,hdr,body,claude,emit,encode,fetch)
+                  if emit is not None else fetch(self.endpoint,hdr,body))
         try:
             if claude:
                 truncated=response.get("stop_reason")=="max_tokens"

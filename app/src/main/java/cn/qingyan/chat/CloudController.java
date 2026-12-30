@@ -8,6 +8,8 @@ import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
+import android.media.projection.MediaProjectionManager;
 import android.provider.AlarmClock;
 import android.provider.OpenableColumns;
 import android.view.WindowManager;
@@ -20,14 +22,18 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
-/** Serializes device commands for one cloud account. Credentials never go back to the WebView. */
+/** A separate chat lane leaves refresh and revocation responsive to the device. */
 final class CloudController {
     static final int PICK_BOOK = 371, NOTIFICATIONS = 372;
+    static final int MEDIA_AUDIO=373, PROJECTION=374;
     interface Sink { void post(String json); }
     private interface Work { void run() throws Exception; }
     private final MainActivity activity;
     private final Sink sink;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private final ExecutorService chatWorker = Executors.newSingleThreadExecutor();
+    private volatile StudyRemote activeChat;
+    private long latestSeq;
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private final Runnable refresh = this::refresh;
     private volatile StudyRemote active;
@@ -35,7 +41,25 @@ final class CloudController {
     private volatile CloudProfile profile;
     private CloudProfile picking, requesting;
     private AlertDialog dialog;
-    private JSONObject requests = new JSONObject();
+    private volatile JSONObject requests = new JSONObject();
+    private PendingGrant pending;
+    private volatile long approvalGeneration;
+
+    private static final class PendingGrant {
+        final CloudProfile profile;
+        final PhoneAction request;
+        final PhoneGrant grant;
+        final long deadline, generation;
+        boolean audioOk, askedAudio, asked;
+        Intent projection;
+        PendingGrant(CloudProfile profile, PhoneAction request, PhoneGrant grant, long generation) {
+            this.profile=profile;
+            this.request=request;
+            this.grant=grant;
+            this.generation=generation;
+            this.deadline=SystemClock.elapsedRealtime()+grant.duration();
+        }
+    }
 
     CloudController(MainActivity activity, Sink sink) {
         this.activity = activity;
@@ -47,6 +71,7 @@ final class CloudController {
         if (Build.VERSION.SDK_INT >= 34)
             ScreenTaskService.setListener(visible ? () -> reply("device",null,null,null) : null);
         if (visible) {
+            if (pending!=null) resumeApproval();
             CloudProfile current = profile;
             CloudStreamService.foreground(activity,current,refresh);
             if (current != null) {
@@ -72,12 +97,16 @@ final class CloudController {
 
     void destroy() {
         closed = true;
+        cancelApproval();
         CloudStreamService.background(refresh);
         if (dialog != null) dialog.dismiss();
         StudyRemote request = active;
         if (request != null) request.cancel();
         // An accepted grant still needs a stop/revoke if the activity went away before launch.
         worker.shutdown();
+        request = activeChat;
+        if (request != null) request.cancel();
+        chatWorker.shutdownNow();
     }
 
     private void reply(String action, String error, JSONObject data, String notice) {
@@ -100,7 +129,7 @@ final class CloudController {
     private void run(String action, Work task) {
         if (closed) return;
         try {
-            worker.execute(() -> {
+            ("chat".equals(action)?chatWorker:worker).execute(() -> {
                 if (closed && !"disconnect".equals(action)) return;
                 try { task.run(); }
                 catch (Exception e) { reply(action,StudyRemote.friendly(e),null,null); }
@@ -142,9 +171,14 @@ final class CloudController {
 
     private static JSONObject op(String name) throws Exception { return new JSONObject().put("op",name); }
 
-    private void complete(String action, CloudProfile p, JSONObject data, String notice) throws Exception {
+    private synchronized void complete(String action, CloudProfile p, JSONObject data, String notice) throws Exception {
         require(p);
-        requests = new JSONObject().put("requests",data.optJSONArray("requests"));
+        long seq=data.optLong("seq");
+        if ("connect".equals(action) || seq>=latestSeq) {
+            latestSeq=seq;
+            requests = new JSONObject().put("requests",data.optJSONArray("requests"))
+                    .put("features",data.optJSONObject("features"));
+        }
         if (resumed) {
             try { profile = CloudProfile.markSeen(activity,p,data); }
             catch (Exception e) { notice = "已同步，但未能保存提醒进度。"; }
@@ -161,9 +195,12 @@ final class CloudController {
             return;
         }
         if ("disconnect".equals(action)) {
+            cancelApproval();
             disconnecting = true;
             if (Build.VERSION.SDK_INT >= 34) ScreenTaskService.stop("已断开云端连接。");
             StudyRemote request = active;
+            if (request != null) request.cancel();
+            request = activeChat;
             if (request != null) request.cancel();
         }
         run(action, () -> {
@@ -202,13 +239,29 @@ final class CloudController {
             CloudProfile p = require(null);
             String id = cmd.optString("id");
             switch (action) {
+                case "clear_skills":
+                    if (Build.VERSION.SDK_INT>=34 && ScreenTaskService.running()) throw error("请先停止操控。");
+                    PhoneSkills.clear(activity);
+                    reply(action,null,null,"本机操作技能已清除。");
+                    break;
                 case "sync": sync(action,p); break;
                 case "chat":
                     String text = cmd.optString("text").trim();
                     String nonce = cmd.optString("nonce");
                     if (text.isEmpty() || text.length() > 4000) throw error("请输入 1 到 4000 个字符。");
                     if (!nonce.matches("[a-zA-Z0-9_-]{8,64}")) throw error("消息编号无效，请重新发送。");
-                    complete(action,p,call(p,op("chat").put("text",text).put("nonce",nonce)),null);
+                    StudyRemote stream=new StudyRemote();
+                    activeChat=stream;
+                    try {
+                        require(p);
+                        JSONObject payload=op("chat").put("text",text).put("nonce",nonce).put("stream",true);
+                        JSONObject data=stream.request(p.origin,p.token,payload,chunk -> {
+                            require(p);
+                            sink.post(new JSONObject().put("type","delta").put("nonce",nonce)
+                                    .put("text",chunk).toString());
+                        });
+                        complete(action,p,data,null);
+                    } finally { activeChat=null; }
                     break;
                 case "share":
                     complete(action,p,call(p,op("share").put("id",identifier(id))),null);
@@ -373,7 +426,23 @@ final class CloudController {
             if (!ScreenTaskService.connected())
                 throw error("请在系统无障碍设置中开启「Lunacia 屏幕操控」，再点同意。");
             if (ScreenTaskService.running()) throw error("请先停止当前的屏幕操控。");
-            startScreen(p,action,now);
+            JSONObject features=requests.optJSONObject("features");
+            if (features==null || !features.optBoolean("phoneScope"))
+                throw error("请先升级云端，当前版本不支持按应用和时长授权。");
+            java.util.List<GrantPicker.Choice> choices=GrantPicker.inventory(activity,action);
+            if (choices.isEmpty()) throw error("未找到可以授权的应用。");
+            long generation=approvalGeneration;
+            ui("decision",()->{
+                if (pending!=null || generation!=approvalGeneration) throw PhoneAction.invalid();
+                show(GrantPicker.create(activity,action,choices,features.optBoolean("audio"),grant->{
+                    if (!visible() || generation!=approvalGeneration || !p.matches(profile)) {
+                        reply("decision","申请已失效。",null,null);
+                        return;
+                    }
+                    pending=new PendingGrant(p,action,grant,generation);
+                    resumeApproval();
+                },()->reply("decision",null,null,"未授权。")),"decision");
+            });
         } else openLegacy(p,action,now);
     }
 
@@ -386,15 +455,81 @@ final class CloudController {
         catch (Exception unavailable) { return false; }
     }
 
-    private void startScreen(CloudProfile p, PhoneAction action, long now) throws Exception {
+    private void cancelApproval() {
+        pending=null;
+        approvalGeneration++;
+    }
+
+    void audioResult(boolean allowed) {
+        if (pending==null || !pending.grant.audio) return;
+        if (!allowed) {
+            cancelApproval();
+            reply("decision","未允许媒体音频。可取消勾选声音后再授权。",null,null);
+        } else {
+            pending.audioOk=true;
+            resumeApproval();
+        }
+    }
+
+    void projectionResult(Intent data) {
+        if (pending==null || !pending.grant.audio || !pending.asked) return;
+        if (data==null) {
+            cancelApproval();
+            reply("decision","没有取得系统授权，本次未启动。",null,null);
+        } else {
+            pending.projection=data;
+            resumeApproval();
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void resumeApproval() {
+        PendingGrant item=pending;
+        if (item==null || !visible()) return;
+        try {
+            if (item.generation!=approvalGeneration || !item.profile.matches(profile)
+                    || SystemClock.elapsedRealtime()>=item.deadline) throw PhoneAction.invalid();
+            if (item.grant.audio && item.projection==null) {
+                if (item.asked) return;
+                if (!item.audioOk && activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        != PackageManager.PERMISSION_GRANTED) {
+                    if (item.askedAudio) return;
+                    item.askedAudio=true;
+                    activity.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},MEDIA_AUDIO);
+                    return;
+                }
+                item.asked=true;
+                activity.startActivityForResult(activity.getSystemService(MediaProjectionManager.class)
+                        .createScreenCaptureIntent(),PROJECTION);
+                return;
+            }
+            pending=null;
+            run("decision",()->startScreen(item));
+        } catch (Exception failure) {
+            cancelApproval();
+            reply("decision","无法取得本次授权，请重新选择应用和时长。",null,null);
+        }
+    }
+
+    private void startScreen(PendingGrant item) throws Exception {
+        CloudProfile p=require(item.profile);
+        PhoneAction action=item.request;
+        PhoneGrant grant=item.grant;
+        long now=System.currentTimeMillis();
+        PhoneAction current=PhoneAction.read(requests,action.id,"pending",now);
+        if (!visible() || item.generation!=approvalGeneration || item.deadline<=SystemClock.elapsedRealtime()
+                || !current.reason.equals(action.reason) || !current.kind.equals(action.kind)
+                || !current.target.equals(action.target) || !current.mode.equals(grant.mode)
+                || current.issued!=action.issued) throw PhoneAction.invalid();
         // Keep the response even on activity teardown so we can close the session by ID.
-        JSONObject response = StudyRemote.call(p.origin,p.token,action.approve());
+        JSONObject response = StudyRemote.call(p.origin,p.token,action.approve().put("scope",grant.json()));
         boolean started = false;
         try {
-            JSONObject screen = action.verifyScreen(response,now,System.currentTimeMillis());
-            started = launchIfVisible(p,now + ScreenGuard.DURATION_MS,() -> ScreenTaskService.beginCloud(
-                    activity,p.origin,p.token,screen.getString("sessionId"),
-                    screen.getString("goal"),screen.optString("target"),refresh));
+            JSONObject screen = action.verifyScreen(response,now,System.currentTimeMillis(),grant);
+            started = launchIfVisible(p,now + grant.duration(),() -> item.generation==approvalGeneration &&
+                    ScreenTaskService.beginCloud(activity,p.origin,p.token,screen.getString("sessionId"),grant,
+                            Math.min(item.deadline-SystemClock.elapsedRealtime(),screen.getLong("maxDurationMs")),
+                            item.projection,refresh));
         } finally {
             if (!started) {
                 String reason = "屏幕操控未能启动，请确认 Lunacia 在前台且无障碍服务已连接。";
@@ -415,6 +550,7 @@ final class CloudController {
 
     // Emergency stop must not wait for a chat, book upload or screen inference.
     private void stopScreen(String sessionId) {
+        cancelApproval();
         String reason = "用户在对话中停止操控。";
         if (Build.VERSION.SDK_INT >= 34 && ScreenTaskService.stop(reason)) {
             reply("screen_stop",null,null,"已停止操控。");

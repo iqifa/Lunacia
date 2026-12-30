@@ -165,13 +165,13 @@ def revoke(s):
         if r["status"] in ("pending","approved"):
             r["status"]="revoked"
 
-def options(s,t,rng,can_search):
+def options(s,t,rng,can_search,*,memory_managed=False,writing_paused=False):
     """Return ranked permitted choices, or a single mandatory housekeeping action."""
     p=s["settings"]; d=s["drives"]; last=s["last"]
     age=lambda k:(t-last.get(k,0))/HOUR
     newday=lambda k:date(last.get(k,0)).date()!=date(t).date()
     asleep=quiet(p,t)
-    if p["remember"] and len(s["pending"])>=6:
+    if not memory_managed and p["remember"] and len(s["pending"])>=6:
         return ["compress"]
     if asleep:
         if p["dream"] and age("dream")>=19 and (s["memories"] or s["activities"] or s["thoughts"]):
@@ -197,6 +197,16 @@ def options(s,t,rng,can_search):
         weight["contact"]=.68*d["social"]+.32*d["bond"]+10
     if p["phone"] and age("phone")>=8 and not any(r["status"] in ("pending","approved") for r in s["requests"]):
         weight["phone"]=.7*d["autonomy"]+.3*d["achievement"]
+    if not s["thoughts"]: weight.pop("goal",None)
+    if writing_paused:
+        for kind in ("create","associate","goal"): weight.pop(kind,None)
+    # A sequence of drafts is a poor source for another draft. Prefer a fresh input or a break.
+    recent=s["activities"][:2]
+    if len(recent)==2 and all(x.get("kind") in ("create","associate","goal") and t-x["at"]<4*HOUR for x in recent):
+        for k in ("create","associate","goal"):
+            if k in weight: weight[k]-=35
+        for k in ("read","web","rest"):
+            if k in weight: weight[k]+=16
     scores={k:v+rng.uniform(-9,9)-max(0,22-age(k)*5) for k,v in weight.items()}
     ordered=sorted(scores,key=scores.get,reverse=True)
     return ordered[:4]

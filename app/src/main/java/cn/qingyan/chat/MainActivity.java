@@ -231,13 +231,16 @@ public final class MainActivity extends Activity {
         if (requestCode == CloudController.PICK_BOOK) {
             android.net.Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
             root.post(() -> cloud.picked(uri));
-        }
+        } else if (requestCode==CloudController.PROJECTION)
+            cloud.projectionResult(resultCode==RESULT_OK ? data : null);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results) {
         super.onRequestPermissionsResult(requestCode,permissions,results);
         if (requestCode == CloudController.NOTIFICATIONS)
             cloud.notificationResult(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
+        else if (requestCode==CloudController.MEDIA_AUDIO)
+            cloud.audioResult(results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED);
     }
 
     @Override public void onDestroy() {

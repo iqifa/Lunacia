@@ -3,5 +3,5 @@
     <string name="app_name_preview">Lunacia 体验版</string>
     <bool name="window_capture_supported">false</bool>
     <string name="screen_task_label">Lunacia 屏幕操控</string>
-    <string name="screen_task_description">同意聊天中的操控申请后，Lunacia 会将截图和控件信息发送至你连接的云端，并按云端指令打开应用、点击、输入、滚动或返回。你可以在顶部气泡中回复或确认，点右上角的停止按钮可随时结束操控。</string>
+    <string name="screen_task_description">仅在你选择应用和时限并同意本次申请后，Lunacia 才会把目标、应用窗口截图和控件信息发给云端模型，按步骤打开应用、点击、搜索、滚动或返回。应用内声音需另外同意。顶部气泡可随时停止，锁屏也会结束操控。</string>
 </resources>

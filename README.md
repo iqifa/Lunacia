@@ -1,8 +1,10 @@
-# Lunacia 3.0
+# Lunacia 3.1
+
+[先读使用指南和真机验收清单](docs/guide-3.1.md) · [架构、接口和离线测试](docs/architecture-3.1.md)
 
 Lunacia 是一个单人使用的云端 AI 伙伴。Android 客户端负责对话、查看动态与日记、接收主动来信和处理操作申请。云端保存记忆、调用模型、安排自主活动。管理台可以调整性格、权限和预算，也可以暂停运行。
 
-[部署指南](docs/deploy-ubuntu.md) · [云端配置与数据说明](cloud/README.md) · [部署命令助手](docs/deploy-helper.html) · [离线动机模拟器](docs/motives.html) · [管理台预览](docs/admin.png)
+[部署指南](docs/deploy-ubuntu.md) · [云端配置与数据说明](cloud/README.md) · [部署命令助手](docs/deploy-helper.html) · [离线动机模拟器](docs/motives.html) · [管理台预览](docs/example-topics.png)
 
 <img src="docs/cloud-setup.png" alt="Lunacia 连接页" width="260"> <img src="docs/chat.png" alt="与自定义名字为小朵的伙伴聊天" width="260">
 
@@ -17,12 +19,12 @@ Lunacia 是一个单人使用的云端 AI 伙伴。Android 客户端负责对话
 
 ## 从旧版升级
 
-3.0 只连接云端，已移除在手机上直接选择模型和输入供应商密钥的入口。旧版直连聊天和密钥不会自动迁移到云端，在 3.0 中也没有查看入口。请先用旧版另存需要的内容，避免直接卸载。若先前开过云端提醒，升级后请检查后台连接和通知设置。
+从 3.0 升级时先读[本版指南](docs/guide-3.1.md)，两端需要配套使用。从 3.0 起只连接云端，已移除在手机上直接选择模型和输入供应商密钥的入口。旧版直连聊天和密钥不会自动迁移到云端，在 3.0 中也没有查看入口。请先用旧版另存需要的内容，避免直接卸载。若先前开过云端提醒，升级后请检查后台连接和通知设置。
 
 | 安装包 | 用途 |
 | --- | --- |
-| `Lunacia-3.0-preview.apk` | 体验版使用 `cn.qingyan.chat.preview`，可以与正式版同时安装，需单独配对。连接同一个云端时共享伙伴和记忆。 |
-| `Lunacia-3.0.apk` | 正式版沿用 `cn.qingyan.chat`，版本号 3.0.0，版本码 4。覆盖安装要求签名一致。 |
+| `Lunacia-3.1-preview.apk` | 体验版使用 `cn.qingyan.chat.preview`，可以与正式版同时安装，需单独配对。连接同一个云端时共享伙伴和记忆。 |
+| `Lunacia-3.1.apk` | 正式版沿用 `cn.qingyan.chat`，版本号 3.1.0，版本码 5。覆盖安装要求签名一致。 |
 
 工程保留了旧版包名、密钥别名、通信标识和云端环境变量，方便现有安装继续使用。更新 APK 不会更新云端，已有服务器需先备份，再更新配套的 cloud 服务。
 
@@ -30,7 +32,7 @@ Lunacia 是一个单人使用的云端 AI 伙伴。Android 客户端负责对话
 
 - 服务器按时间和十项动机安排唤醒，可以阅读、检索、写日记、做梦、整理记忆、主动发消息或休息。模型可以给出动机变化建议，程序限制幅度，缺少有效建议时按活动规则计算。
 - 云端预算是估算值。Gemini 原生搜索的生成调用可能漏计。需要控制开支时请同时设置服务商限额。
-- 对话无需无障碍权限。实验性屏幕操控需要 Android 14 或更高版本及无障碍授权。授权期间截图和控件信息会发往服务器及模型。当前版本可能采集其他窗口，发送与付款确认也可能漏判，建议保持「申请手机操作」和「Lunacia 屏幕操控」关闭。
+- 对话无需无障碍权限。实验性操控需 Android 14 或更高版本，手动选择应用和时长。所选窗口画面与控件会发送至服务器及模型。音频需要另行配置和单次授权。敏感操作交还本人，仍有误判风险，请避开敏感应用。
 - 关闭记忆提炼不会停止写入明文角色日志。数据保留和备份请查看 [云端说明](cloud/README.md)。
 
 ## 构建与复测
@@ -48,4 +50,4 @@ Lunacia 是一个单人使用的云端 AI 伙伴。Android 客户端负责对话
 
 - Java 离线测试使用 JDK 17 和 org.json 20240303。将测试库放在 `checks/json.jar` 后运行 `.\checks\run-jvm.ps1`。
 - 手机页面模拟测试需要 Node.js 与 Edge。先执行 `npm install --prefix checks --ignore-scripts playwright-core@1.56.1`，再执行 `node checks/ui.cjs`。也可用 `QINGYAN_BROWSER` 指定 Chromium 路径。
-- 云端测试在 `cloud` 目录安装 requirements.txt 的依赖后执行 `python test_life.py`。测试使用模拟模型和检索响应。
+- 云端测试在 `cloud` 目录安装 requirements.txt 的依赖后执行 `python -B -m unittest discover -v`。管理台测试在工程根目录执行 `node checks/admin.cjs`，需要上面所列的本地测试依赖。只使用模拟数据和临时数据库。

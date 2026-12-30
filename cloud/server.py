@@ -1,5 +1,5 @@
 """Lunacia personal server. Run a single process per data directory."""
-import base64, json, os, secrets, re, sys, threading, time
+import base64, json, os, queue, secrets, re, sys, threading, time
 from pathlib import Path
 from http import HTTPStatus
 from urllib.parse import parse_qs
@@ -31,6 +31,29 @@ def event_stream(service,since,once):
             yield ("id: %d\nevent: %s\ndata: "%(since,event["type"])).encode()+encode(event)+b"\n\n"
         if once: return
         timeout=15
+
+def chat_stream(service,payload):
+    """One authenticated POST, ordered public deltas and one authoritative receipt.
+
+    Finish an accepted chat even if its HTTP client disconnects. The nonce lets
+    the next device sync reconcile the message instead of issuing another call.
+    """
+    frames=queue.SimpleQueue()
+    def work():
+        try:
+            result=service.run(payload,False,emit=lambda value:frames.put({"delta":value}))
+            frames.put({"done":True,"data":result})
+        except Fault as error:
+            frames.put({"done":True,"error":str(error),"status":error.status})
+        except Exception:
+            frames.put({"done":True,"error":"本轮回复失败，请先同步后重试。","status":500})
+    threading.Thread(target=work,name="chat",daemon=True).start()
+    yield b'{"started":true}\n'
+    while True:
+        try: frame=frames.get(timeout=10)
+        except queue.Empty: frame={"ping":True}
+        yield encode(frame)+b"\n"
+        if frame.get("done"): return
 
 def application(service,tokens):
     def app(env,start):
@@ -74,6 +97,11 @@ def application(service,tokens):
                 payload=json.loads(env["wsgi.input"].read(size).decode("utf8"))
                 encode(payload)
             except (ValueError,TypeError,RecursionError): raise Fault("JSON 格式错误。")
+            if isinstance(payload,dict) and payload.get("op")=="chat" and payload.get("stream") is True:
+                if role!="device": raise Fault("此令牌无权执行该操作。",403)
+                start("200 OK",headers+[("Content-Type","application/x-ndjson; charset=utf-8"),
+                                        ("X-Accel-Buffering","no")])
+                return chat_stream(service,payload)
             return response(200,service.handle(payload,role))
         except Fault as fault:
             return response(fault.status,{"ok":False,"error":str(fault)})
@@ -86,7 +114,8 @@ def config_for(folder):
     path=folder/"private.json"
     data=json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
     for k in ("DEVICE_TOKEN","ADMIN_TOKEN","DATA_KEY","MODEL_ENDPOINT","MODEL_ID","MODEL_KEY","MODEL_PROTOCOL",
-              "INPUT_CNY_PER_MILLION","OUTPUT_CNY_PER_MILLION","TAVILY_KEY","SEARCH_CNY_PER_CALL"):
+              "INPUT_CNY_PER_MILLION","OUTPUT_CNY_PER_MILLION","TAVILY_KEY","SEARCH_CNY_PER_CALL",
+              "AV_MODEL_ID","AV_MODEL_KEY","AV_CNY_PER_CALL"):
         if k in os.environ: data[k]=os.environ[k]
     return data
 
@@ -108,6 +137,8 @@ def main():
     except OSError: raise SystemExit("此数据目录已有一个 Lunacia 服务。")
     store=Store(root/"life.db",key)
     engine=Service(store,Gateway(cfg))
+    engine.memory_managed=True
+    threading.Thread(target=engine.memory_worker,name="digest",daemon=True).start()
     def worker():
         while True:
             try: engine.tick()
@@ -115,7 +146,7 @@ def main():
             time.sleep(25)
     threading.Thread(target=worker,name="schedule",daemon=True).start()
     host=os.getenv("QINGYAN_BIND","127.0.0.1");port=int(os.getenv("QINGYAN_PORT","8787"))
-    print(f"Lunacia 3.0  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
+    print(f"Lunacia 3.1  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
     serve(application(engine,tokens),host=host,port=port,threads=12,connection_limit=40,
           channel_timeout=140,max_request_body_size=MAX_BODY,max_request_header_size=16384,
           inbuf_overflow=MAX_BODY+1,expose_tracebacks=False,clear_untrusted_proxy_headers=True)

@@ -31,6 +31,7 @@ def run():
     p.add_argument("--empty",action="store_true",help="只初始化，不配置付费服务")
     p.add_argument("--rotate-device",action="store_true",help="轮换设备令牌")
     p.add_argument("--rotate-admin",action="store_true",help="轮换管理令牌")
+    p.add_argument("--configure-av",action="store_true",help="单独设置或移除可选的 Gemini 手机视听接口")
     opt=p.parse_args()
     root=Path(os.environ.get("QINGYAN_DIR",HERE/"data"))
     root.mkdir(exist_ok=True,parents=True,mode=0o700)
@@ -46,7 +47,18 @@ def run():
              "INPUT_CNY_PER_MILLION":0,"OUTPUT_CNY_PER_MILLION":0,"SEARCH_CNY_PER_CALL":0}
     if opt.rotate_device: cfg["DEVICE_TOKEN"]=secrets.token_urlsafe(36)
     if opt.rotate_admin: cfg["ADMIN_TOKEN"]=secrets.token_urlsafe(36)
-    if not (opt.empty or opt.rotate_device or opt.rotate_admin):
+    if opt.configure_av:
+        print("配置后，手机操作步骤的画面和目标将交给此模型。应用内声音仍须在手机上单独同意。")
+        model=input("支持图像、音频和 JSON 的 Gemini 模型 ID，输入 off 移除，回车不改  ").strip()
+        if model=="off":
+            cfg.update(AV_MODEL_ID="",AV_MODEL_KEY="",AV_CNY_PER_CALL=0)
+        elif model:
+            if not re.fullmatch(r"gemini-[a-zA-Z0-9.-]{1,110}",model): raise SystemExit("模型 ID 格式不正确。")
+            key=prompt_key("Gemini API Key（不回显）  ")
+            price=ask_price("一次看屏请求的保守预算价，人民币，包含两帧、声音和输出  ")
+            if price>=1000: raise SystemExit("预算价过高。")
+            cfg.update(AV_MODEL_ID=model,AV_MODEL_KEY=key,AV_CNY_PER_CALL=price)
+    elif not (opt.empty or opt.rotate_device or opt.rotate_admin):
         print("Lunacia · 单人云端伙伴。初始为手动模式。管理台可以随时停用自动任务。")
         domain=input("HTTPS 域名，不含协议（仅本机测试直接回车）  ").strip().lower()
         if domain:

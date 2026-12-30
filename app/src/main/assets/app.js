@@ -31,7 +31,7 @@ const root=$('cloud'),talk=$('cloudTalk'),draft=$('cloudPrompt'),settings=$('clo
 const origin=$('cloudOrigin'),token=$('cloudToken'),tabs=Array.from($('cloudTabs').querySelectorAll('button'));
 const reminders=$('cloudNotify'),banner=$('cloudBanner'),setupError=$('cloudSetupError'),reason=$('rejectReason');
 let port=null,timer,confirmAction=null,connected=false,host='',enabled=false,snapshot=null,page='Talk',online=false;
-let waiting='',outbox=null,follow=true,unread=false,replaceProfile=false;
+let waiting='',chatPending=false,outbox=null,follow=true,unread=false,replaceProfile=false;
 let supported=false,accessible=false,running=false,stopping=false;
 const kinds={screen_task:'自主操控手机',web_search:'发起网页搜索',alarms:'打开系统闹钟',open_app:'打开应用'};
 const apps={bilibili:'哔哩哔哩',wechat:'微信',maps:'地图',browser:'浏览器',clock:'时钟'};
@@ -65,6 +65,18 @@ window.addEventListener('message',event=>{
   switch(m.type){
    case 'theme':document.documentElement.classList.toggle('dark',m.value==='dark');break;
    case 'cloud':receive(m);break;
+   case 'delta':
+    if(connected&&chatPending&&outbox&&outbox.nonce===m.nonce&&typeof m.text==='string'){
+     outbox.partial=(outbox.partial||'')+m.text;
+     if(!outbox.render){
+      const current=outbox;
+      current.render=requestAnimationFrame(()=>{
+       current.render=0;
+       if(outbox===current&&!current.error){pendingMessage();if(follow&&!talk.hidden)end()}
+      });
+     }
+    }
+    break;
    case 'cloudOpen':
     if(connected){dismiss();follow=true;show('Talk');if(!waiting)request('sync')}
     break;
@@ -111,8 +123,14 @@ function notice(text,fail=false){
  if(!settings.hidden)node.scrollIntoView({block:'nearest'});
 }
 function request(action,params){
- if(waiting)return toast('请等上一项操作完成');
- waiting=action;notice('');update();
+ if(action==='chat'){
+  if(chatBlocked())return;
+  chatPending=true;
+ }else{
+  if(waiting)return toast('请等上一项操作完成');
+  waiting=action;
+ }
+ notice('');update();
  post(Object.assign({op:'cloud',action},params));
 }
 function update(){
@@ -127,7 +145,8 @@ function update(){
  if(waiting!=='notify')reminders.checked=enabled;
  reminders.disabled=busy;
  $('cloudPrivacy').textContent='消息保存在 '+host.replace(/^https:\/\//,'');
- origin.disabled=token.disabled=$('cloudDisconnect').disabled=$('cloudConnect').disabled=busy;
+ origin.disabled=token.disabled=$('cloudConnect').disabled=busy||chatPending;
+ $('cloudDisconnect').disabled=busy;
  $('cloudBook').textContent=waiting==='book'?'正在导入…':snapshot&&snapshot.book?'换一本':'上传书籍';
  $('cloudRemove').disabled=$('cloudBook').disabled=busy||!snapshot;
  root.querySelectorAll('.cloud-tools button,.diary-row button,#cloudPending button').forEach(b=>{b.disabled=busy});
@@ -136,12 +155,19 @@ function update(){
 
  $('screenAccess').textContent=!supported?'系统版本不支持':accessible?'已连接':'未连接';
  $('screenAccess').classList.toggle('live',accessible);
+ const features=snapshot&&snapshot.features||{};
+ $('mediaState').textContent=!features.phoneScope?'该云端暂不支持选择授权范围，请先升级云端。':
+  features.audio?'画面由 Gemini 视听模型处理。只选一个应用时，可以额外允许采样媒体声音。受保护的内容可能无法读取。':
+  '当前使用聊天模型分析窗口画面，需支持图片。应用声音未开启，需先配置云端视听模型。';
+ $('clearSkills').disabled=busy||running;
+ root.querySelectorAll('.cloud-grant[data-scoped]').forEach(b=>{b.disabled=busy||!features.phoneScope||!supported||!accessible||running});
  root.querySelectorAll('.access-link').forEach(b=>{b.hidden=accessible||!supported});
  root.querySelectorAll('.unsupported').forEach(n=>{n.hidden=supported});
  const session=snapshot&&snapshot.screen;
  const remote=session&&session.status==='running';
  $('screenBar').hidden=!connected||page!=='Talk'||!(remote||running);
- $('screenState').textContent='正在操控手机'+(remote&&session.maxRounds?' · '+session.round+'/'+session.maxRounds:'');
+ $('screenState').textContent=(remote&&session.scope?(session.scope.mode==='explore'?'自由探索':'指定任务'):'正在操控手机')
+  +(remote&&session.maxRounds?' · '+session.round+'/'+session.maxRounds:'');
  $('screenStop').disabled=stopping;
 }
 function peek(show){
@@ -196,6 +222,7 @@ $('cloudConnect').onclick=connect;$('cloudJump').onclick=end;
 $('cloudDisconnect').onclick=()=>confirmBox('断开连接？','移除本机令牌和草稿，关闭提醒。服务器上的资料和消息会保留。','断开连接',()=>request('disconnect'));
 reminders.onchange=()=>request('notify',{enabled:reminders.checked});
 ['accessibility','notifications','battery'].forEach(op=>$(op).onclick=()=>post({op}));
+$('clearSkills').onclick=()=>confirmBox('清除操作技能？','删除这台手机上学到的搜索和播放控件，云端记忆保留。','清除',()=>request('clear_skills'));
 // Emergency stop must remain available during a chat or a slow cloud decision.
 $('screenStop').onclick=()=>{
  const session=snapshot&&snapshot.screen;
@@ -203,7 +230,8 @@ $('screenStop').onclick=()=>{
  post({op:'cloud',action:'screen_stop',sessionId:session&&session.status==='running'?session.sessionId:''});
 };
 function end(){follow=true;talk.scrollTop=talk.scrollHeight;$('cloudJump').hidden=true}
-function canSend(){return connected&&!waiting&&!outbox&&!!draft.value.trim()&&!(snapshot&&snapshot.paused)}
+function chatBlocked(){return chatPending||['connect','disconnect','status'].includes(waiting)}
+function canSend(){return connected&&!chatBlocked()&&!outbox&&!!draft.value.trim()&&!(snapshot&&snapshot.paused)}
 function resize(){
  if(talk.hidden)return;
  draft.style.height='auto';draft.style.height=Math.max(40,draft.scrollHeight)+'px';
@@ -218,7 +246,7 @@ window.addEventListener('resize',resize);
 $('cloudBook').onclick=()=>confirmBox('上传书籍到云端？',(snapshot&&snapshot.book?'上传后会替换当前的书和阅读进度。':'')+'书籍文本会上传至 '+host+'，阅读时摘录会发给云端模型。请仅分享有权上传的内容。','选择文件',()=>request('book'));
 $('cloudRemove').onclick=()=>confirmBox('移除云端书籍？','服务器上的当前书籍和阅读进度将被删除。','移除',()=>request('remove_book'));
 function send(retry){
- if(waiting||!connected||talk.hidden)return;
+ if(chatBlocked()||!connected||talk.hidden)return;
  if(snapshot&&snapshot.paused)return toast('她已暂停，请先在管理台恢复运行。');
  if(!retry){
   const text=draft.value.trim();
@@ -228,7 +256,7 @@ function send(retry){
   outbox={text,nonce};draft.value='';
  }
  if(!outbox)return;
- outbox.error='';follow=true;messages();
+ outbox.error='';outbox.partial='';follow=true;messages();
  request('chat',{text:outbox.text,nonce:outbox.nonce});pendingMessage();resize();
 }
 draft.oninput=resize;
@@ -241,6 +269,10 @@ function pendingMessage(){
  if(!outbox)return;
  box.appendChild(el('div','bubble',outbox.text));
  if(!outbox.error){
+  if(outbox.partial){
+   box.appendChild(el('div','body live-reply',outbox.partial));
+   return;
+  }
   box.appendChild(el('p','cloud-wait','等待她回复…'));return;
  }
  box.appendChild(el('p','err',outbox.error));
@@ -288,7 +320,8 @@ function stateOf(r){
 }
 function approval(r){
  const row=el('section','cloud-card approval'),info=el('div','cloud-row');
- const label=lookup(kinds,r.kind),state=stateOf(r);
+ const scoped=r.kind==='screen_task';
+ const label=scoped?(r.mode==='explore'?'自由探索申请':'指定任务申请'):lookup(kinds,r.kind),state=stateOf(r);
  const target=r.kind==='open_app'?lookup(apps,r.target)||r.target:r.target;
  row.dataset.requestId=r.id;row.dataset.state=state;
  info.appendChild(icon('screen'));info.appendChild(el('h4','',label||'手机操控申请'));
@@ -306,12 +339,18 @@ function approval(r){
  }
  if(state==='pending'){
   if(r.kind==='screen_task'){
-   row.appendChild(el('p','consent','同意后将向云端发送屏幕截图和控件信息，允许她操控手机，最长 8 分钟。可随时停止。'));
+   const description=r.mode==='explore'?'她可以在你选的应用里自行浏览，可以提前结束。':'她会按这次的目标操作，并检查结果。';
+   row.appendChild(el('p','consent',snapshot.features&&snapshot.features.phoneScope?
+    description+'授权后发送所选应用的屏幕截图和控件给云端模型。每次 1 至 15 分钟，可随时停止。':
+    '当前云端尚未支持按应用授权，请先升级云端。'));
    row.appendChild(el('p','err unsupported','屏幕操控需要 Android 14 或更高版本。'));
    control(row,'开启 Lunacia 屏幕操控无障碍服务','link access-link',()=>post({op:'accessibility'}));
   }
   control(tools,'拒绝','cloud-reject',()=>confirmBox('拒绝这次申请？','可以告诉她原因，也可以直接拒绝。','确认拒绝',note=>choose('reject',note),true));
-  if(label)control(tools,'同意','cloud-grant',()=>choose('approve'));
+  if(label){
+   control(tools,scoped?'选择范围':'同意','cloud-grant',()=>choose('approve'));
+   if(scoped)tools.lastElementChild.dataset.scoped='1';
+  }
  }else if(state==='approved'&&!(snapshot.screen&&snapshot.screen.requestId===r.id&&snapshot.screen.status==='running')){
   control(tools,'撤销授权','cloud-reject',()=>choose('revoke'));
  }
@@ -365,6 +404,12 @@ function timeline(){
   const row=el('article','cloud-event');
   row.appendChild(el('small','cloud-time',time(a.at)));
   row.appendChild(el('h4','',a.title));row.appendChild(el('p','body',a.text));
+  if(a.kind==='phone'&&a.outcome){
+   const state=lookup({completed:'已完成',incomplete:'未确认完成',stopped:'已停止',handoff:'已交还本人'},a.outcome);
+   const proof=lookup({advancing:'播放进度推进',pause_control:'检测到暂停键',active_audio:'检测到媒体声音'},a.playbackEvidence);
+   row.appendChild(el('small','cloud-time evidence',[a.mode==='explore'?'自由探索':'指定任务',state,proof,
+    (a.observations||0)+' 次双帧观察',(a.audioClips||0)+' 段声音'].filter(Boolean).join(' · ')));
+  }
   box.appendChild(row);
  });
  if(!box.childElementCount)blank(box,'book','暂时没有动态','她公开的阅读与活动记录会显示在这里。');
@@ -389,7 +434,7 @@ function diary(){
 
 function reset(){
  dismiss();
- outbox=null;snapshot=null;draft.value='';follow=true;online=false;unread=false;stopping=false;
+ outbox=null;chatPending=false;snapshot=null;draft.value='';follow=true;online=false;unread=false;stopping=false;
  ['cloudMessages','cloudTimeline','cloudEntries','cloudPending'].forEach(id=>$(id).textContent='');
  $('cloudCount').hidden=$('cloudBookInfo').hidden=banner.hidden=true;
  $('cloudBookName').textContent='选一本书';$('cloudProgress').textContent='支持 TXT、MD 和 EPUB';$('cloudNext').textContent='';
@@ -399,6 +444,7 @@ function receive(m){
  // Device status and SSE refreshes are unsolicited. Neither completes a user command.
  const action=m.action;
  if(action===waiting)waiting='';
+ if(action==='chat')chatPending=false;
  if(action==='screen_stop')stopping=false;
  if(action==='status'||(m.ok&&(action==='connect'||action==='disconnect'))){
   const changed=host!==(m.origin||'')||connected!==!!m.connected;
@@ -420,14 +466,17 @@ function receive(m){
  }
  if(m.ok&&m.data&&connected){
   online=true;
-  if(action==='sync')banner.hidden=true;
+  if(action==='sync'||action==='refresh')banner.hidden=true;
   const prior=snapshot;
   if(!prior||!(m.data.seq<prior.seq)){
    snapshot=m.data;
+   if(outbox&&list(snapshot.messages).some(item=>item.role==='user'&&item.nonce===outbox.nonce)){
+    outbox=null;pendingMessage();
+   }
    const latest=list(snapshot.messages).slice(-1)[0];
    if(latest&&latest.role==='assistant'&&talk.hidden&&(!prior||!list(prior.messages).some(a=>a.id===latest.id)))unread=true;
    const changed=key=>!prior||JSON.stringify(prior[key])!==JSON.stringify(snapshot[key]);
-   if(action==='chat'||changed('messages')||changed('requests')||changed('name'))messages();
+   if(action==='chat'||changed('messages')||changed('requests')||changed('features')||changed('name'))messages();
    if(changed('book')||changed('activities')||changed('paused')||changed('auto')||changed('next'))timeline();
    if(changed('diary'))diary();
   }

@@ -118,6 +118,8 @@ input:focus{border-color:var(--purple)}
 .cloud-mail{background:#fff0d6;color:#a16416;font-size:11px;line-height:20px;padding:0 7px;border-radius:8px;margin-left:6px;flex:none}
 .dark .cloud-mail{background:#453629;color:#ffca85}
 .cloud-wait{font-size:14px;margin:15px 0;color:var(--purple)}
+.live-reply{margin:14px 0 8px;background:var(--surface);border:1px solid var(--border);border-radius:5px 18px 18px 18px;padding:12px 15px}
+.live-reply::after{content:"";display:inline-block;vertical-align:-2px;margin-left:4px;width:3px;height:1em;border-radius:2px;background:var(--purple);animation:pulse 1s ease-in-out infinite}
 .cloud-wait:before{content:"";display:inline-block;width:7px;height:7px;background:currentColor;border-radius:50%;margin-right:7px;animation:pulse 1.2s ease-in-out infinite}
 .cloud-page{padding:19px 20px 28px}
 .cloud-page h3,.cloud-empty h3,h4{line-height:1.5;margin:0;font-size:17px}
@@ -157,6 +159,7 @@ h4{font-size:16px}
 .cloud-tools{justify-content:flex-end;margin-top:14px}
 .cloud-tools button{padding:9px 15px;font-size:14px;line-height:22px;font-weight:600;border-radius:14px}
 .cloud-grant{color:white;background:var(--solid);margin-left:9px}
+.cloud-event .evidence{display:block;margin-top:10px;color:var(--purple);white-space:normal;line-height:1.7}
 .cloud-reject{color:var(--red);background:var(--bg)}
 #rejectReason{margin:14px 0 0;padding:10px 12px;height:92px;border:1px solid var(--border);background:var(--bg);border-radius:14px}
 #rejectReason:focus{border-color:var(--purple)}

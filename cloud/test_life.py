@@ -108,6 +108,11 @@ class Fixture(unittest.TestCase):
         self.store.close()
         self.temp.cleanup()
     def api(self,op,role="admin",**kw):
+        if op=="screen_start":
+            kw.setdefault("scope",dict(mode="task",apps=["com.tencent.mm"],minutes=8,audio=False))
+        if op=="screen_step":
+            kw.setdefault("round",(self.svc.s.get("screen") or {}).get("round",0)+1)
+            kw.setdefault("pkg","com.tencent.mm")
         return self.svc.handle({"op":op,**kw},role)
     def post(self,role,data):
         capture=[]
@@ -409,7 +414,7 @@ class PhoneTests(unittest.TestCase):
     def test_approval_defaults_and_scope(self):
         for kind,minutes in (("open_app",5),("screen_task",8)):
             rid=self.request(kind)
-            for invalid in (0,11,False,1.5,None):
+            for invalid in (0,16 if kind=="screen_task" else 11,False,1.5,None):
                 with self.assertRaises(Fault):
                     self.api("decision","device",id=rid,decision="approve",minutes=invalid)
             approved=self.api("decision","device",id=rid,decision="approve")["requests"][0]
@@ -438,12 +443,13 @@ class PhoneTests(unittest.TestCase):
         sid=out["sessionId"]
         current=out["screen"]
         self.assertEqual(current,dict(sessionId=sid,requestId=rid,goal="看看朋友的近况",target="wechat",
+            scope=dict(mode="task",apps=["com.tencent.mm"],minutes=8,audio=False,dedicatedModel=False),samples=0,playbackGoal=False,
             startedAt=self.clock,round=0,maxRounds=30,maxDurationMs=480000,status="running",steps=[],pendingPrompt=None))
         self.assertEqual(out["requests"][0]["status"],"approved")
         with self.assertRaises(Fault): self.api("screen_start","device")
         with self.assertRaises(Fault): self.api("screen_step","device",sessionId="wrong")
         image={"mime":"image/png","data":"iVBORw=="}
-        action=dict(type="open_app",target="微信")
+        action=dict(type="open_app",target="com.tencent.mm")
         with patch.object(self.fake,"quote",wraps=self.fake.quote) as quote:
             out=self.step(sid,dict(thought="先翻动态",decision="act",action=action,caption="打开微信"),
                           image=image,pkg="com.tencent.mm",appLabel="微信",nodes=[{"text":"密码与支付"}],
@@ -460,13 +466,11 @@ class PhoneTests(unittest.TestCase):
         self.assertIn("打开成功",self.fake.calls[-1])
         self.assertEqual(out["screen"]["pendingPrompt"]["decision"],"ask")
         self.assertIsNone(out["action"])
-        out=self.step(sid,dict(decision="confirm",confirm_kind="send_message",caption="给小林发问候？",
-                               action={"type":"click"}),userReply="第一条")
+        out=self.step(sid,dict(decision="ask",caption="看完就返回吗？"),userReply="第一条")
         self.assertIn("第一条",self.fake.calls[-1])
         self.assertIn("想看哪一条",self.fake.calls[-1])
-        self.assertEqual((out["decision"],out["confirm_kind"],out["action"]),("confirm","send_message",None))
-        out=self.step(sid,dict(decision="act",action={"type":"back"}),confirmed=False,userReply="只看不发")
-        self.assertIn('"confirmed":false',self.fake.calls[-1])
+        self.assertEqual((out["decision"],out["confirm_kind"],out["action"]),("ask","",None))
+        out=self.step(sid,dict(decision="act",action={"type":"back"}),userReply="只看不发")
         self.assertIn("只看不发",self.fake.calls[-1])
         self.assertEqual(out["screen"]["status"],"running")
         self.assertEqual(out["action"]["type"],"back")
@@ -495,32 +499,19 @@ class PhoneTests(unittest.TestCase):
         self.assertAlmostEqual(admin["usage"]["cost"],.06)
 
     def test_confirmation_is_scoped(self):
-        sid=self.start()
-        charge=dict(type="tap",x=2,y=3)
-        new_charge=dict(type="tap",x=8,y=9)
-        payment=dict(decision="act",action=charge,confirm_kind="payment",caption="支付 12 元给书店？")
-        out=self.step(sid,payment)
-        self.assertEqual((out["decision"],out["confirm_kind"],out["action"]),("confirm","payment",None))
-        self.assertNotIn("proposal",out["screen"]["pendingPrompt"])
-        with self.assertRaises(Fault): self.api("screen_step","device",sessionId=sid)
-        self.assertEqual(len(self.fake.calls),1)
-        out=self.step(sid,dict(decision="act",action=charge),confirmed=False)
-        self.assertEqual(out["decision"],"confirm")
-        self.assertIsNone(out["action"])
-        changed=dict(payment,action=new_charge,caption="改为支付 15 元？")
-        out=self.step(sid,changed,confirmed=True)
-        self.assertEqual(out["decision"],"confirm")
-        self.assertIsNone(out["action"])
-        out=self.step(sid,changed,confirmed=True)
-        self.assertIn('"confirmed":true',self.fake.calls[-1])
-        self.assertEqual((out["decision"],out["action"]),("act",new_charge))
-        self.assertIsNone(out["screen"]["pendingPrompt"])
-        out=self.step(sid,changed)
-        self.assertEqual(out["decision"],"confirm")
-        out=self.step(sid,dict(decision="act",action={"type":"home"}),confirmed=False)
-        self.assertEqual(out["decision"],"act")
-        out=self.step(sid,dict(decision="confirm",caption="搜一下？",confirm_kind="search"))
-        self.assertEqual((out["decision"],out["confirm_kind"]),("ask",""))
+        for kind in ("payment","send_message"):
+            sid=self.start()
+            action=dict(type="tap",x=8,y=9)
+            for decision in ("act","confirm"):
+                out=self.step(sid,dict(decision=decision,action=action,confirm_kind=kind,caption="敏感操作？"))
+                self.assertEqual((out["decision"],out["confirm_kind"],out["action"]),("done","",None))
+                self.assertEqual(out["screen"]["outcome"],"handoff")
+                self.assertIsNone(out["screen"]["pendingPrompt"])
+                self.assertFalse(self.api("screen_lease","device",sessionId=sid)["active"])
+                self.assertIsNone(self.step(sid,dict(decision="act",action=action),confirmed=True)["action"])
+                if decision=="act": sid=self.start()
+        self.assertEqual(len(self.fake.calls),4)
+        self.assertFalse(self.svc.s["memories"])
 
     def test_screen_permissions_and_action_types(self):
         self.assertEqual(self.post("admin",dict(op="screen_start"))[0],403)
@@ -538,8 +529,9 @@ class PhoneTests(unittest.TestCase):
                         {"decision":"act","action":{"type":"tap","x":float("nan")}}):
             with self.assertRaises(Fault): self.step(sid,invalid)
         self.assertEqual(self.svc.s["screen"]["round"],0)
-        for kind in ("open_app","click","tap","input","scroll_forward","scroll_backward","back","home","wait"):
+        for kind in ("open_app","click","tap","input","scroll_forward","scroll_backward","back","observe","wait","search","skill"):
             act={"type":kind}
+            if kind=="open_app": act["target"]="com.tencent.mm"
             self.assertEqual(self.step(sid,dict(decision="act",action=act))["action"],act)
         self.cfg(phone=False,remember=False)
         self.assertEqual(self.svc.s["screen"]["status"],"done")
@@ -590,7 +582,8 @@ class PhoneTests(unittest.TestCase):
         self.fake.gate=(threading.Event(),threading.Event())
         self.fake.next=dict(decision="done",summary="迟到结果",reply="过期回复",thought="过期独白")
         result=[]
-        thread=threading.Thread(target=lambda:result.append(self.post("device",dict(op="screen_step",sessionId=sid))))
+        thread=threading.Thread(target=lambda:result.append(self.post("device",dict(op="screen_step",sessionId=sid,
+                                                                                   pkg="com.tencent.mm",round=1))))
         thread.start()
         try:
             self.assertTrue(self.fake.gate[0].wait(2))

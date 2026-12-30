@@ -4,23 +4,16 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
-import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.view.Display;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
-import java.util.HashMap;
-import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
@@ -45,19 +38,22 @@ public final class ScreenTaskService extends AccessibilityService {
 
     // Starting, ending and updating the overlay all happen on the main thread.
     static boolean beginCloud(Context context, String origin, String token, String sessionId,
-                              String goal, String target, Runnable completion) {
+                              PhoneGrant grant, long remaining, Intent consent, Runnable completion) {
         ScreenTaskService service = bound;
         if (Build.VERSION.SDK_INT < 34 || Looper.myLooper() != Looper.getMainLooper()
                 || service == null || service.current != null || context == null
-                || sessionId == null || sessionId.isEmpty()) return false;
-        Run run = service.new Run(origin,token,sessionId,completion);
+                || sessionId == null || sessionId.isEmpty() || grant==null || remaining<=0) return false;
+        Run run = service.new Run(origin,token,sessionId,grant,remaining,completion);
         service.current = run;
         try {
             service.listen(true);
             service.registerReceiver(run.screenOff,new IntentFilter(Intent.ACTION_SCREEN_OFF),RECEIVER_NOT_EXPORTED);
             run.overlay = new ScreenOverlay(service,() -> run.abort("用户结束了操控。"));
-            run.main.postDelayed(run.timeout,ScreenGuard.DURATION_MS);
-            run.open(target == null || target.trim().isEmpty() ? goal : target,true);
+            run.main.postDelayed(run.timeout,run.guard.duration);
+            if (grant.audio) PlaybackCaptureService.begin(context,sessionId,grant.apps.get(0),consent);
+            run.watch();
+            run.checkLease();
+            run.open(grant.apps.get(0));
             changed();
             return true;
         } catch (RuntimeException failure) {
@@ -107,7 +103,12 @@ public final class ScreenTaskService extends AccessibilityService {
         setServiceInfo(info);
     }
 
-    @Override public void onAccessibilityEvent(AccessibilityEvent event) { }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        Run run=current;
+        if (run!=null && run.entered && !run.asking && event.getEventType()==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                && event.getPackageName()!=null && !run.guard.grant.apps.contains(event.getPackageName().toString())
+                && !ScreenWindow.allowed(this,run.guard.grant)) run.abort("已离开获准应用，停止操控。");
+    }
     @Override public void onInterrupt() {
         if (current != null) current.abort("无障碍服务已中断。");
     }
@@ -128,65 +129,11 @@ public final class ScreenTaskService extends AccessibilityService {
         else changed();
     }
 
-    private static final Map<String,String[]> ALIASES = new HashMap<>();
-    static {
-        ALIASES.put("微信", new String[]{"com.tencent.mm","wechat"});
-        ALIASES.put("wechat", new String[]{"com.tencent.mm","微信"});
-        ALIASES.put("b站", new String[]{"tv.danmaku.bili","哔哩哔哩","bilibili"});
-        ALIASES.put("哔哩哔哩", new String[]{"tv.danmaku.bili","bilibili"});
-        ALIASES.put("bilibili", new String[]{"tv.danmaku.bili","哔哩哔哩"});
-        ALIASES.put("高德", new String[]{"com.autonavi.minimap","高德地图"});
-        ALIASES.put("地图", new String[]{"com.autonavi.minimap","com.baidu.BaiduMap","com.google.android.apps.maps"});
-        ALIASES.put("maps", new String[]{"com.autonavi.minimap","com.baidu.BaiduMap","com.google.android.apps.maps"});
-        ALIASES.put("天气", new String[]{"com.coloros.weather2","weather"});
-        ALIASES.put("小红书", new String[]{"com.xingin.xhs"});
-        ALIASES.put("抖音", new String[]{"com.ss.android.ugc.aweme"});
-        ALIASES.put("qq", new String[]{"com.tencent.mobileqq"});
-        ALIASES.put("知乎", new String[]{"com.zhihu.android"});
-        ALIASES.put("美团", new String[]{"com.sankuai.meituan"});
-        ALIASES.put("淘宝", new String[]{"com.taobao.taobao"});
-        ALIASES.put("京东", new String[]{"com.jingdong.app.mall"});
-        ALIASES.put("识货", new String[]{"com.hupu.shihuo"});
-        ALIASES.put("虎扑", new String[]{"com.hupu.games"});
-        ALIASES.put("闹钟", new String[]{"com.coloros.alarmclock","clock","alarm"});
-        ALIASES.put("时钟", new String[]{"com.coloros.alarmclock","clock"});
-        ALIASES.put("clock", new String[]{"com.coloros.alarmclock","闹钟","时钟"});
-        ALIASES.put("浏览器", new String[]{"com.heytap.browser","com.android.chrome","browser"});
-        ALIASES.put("browser", new String[]{"com.heytap.browser","com.android.chrome","浏览器"});
-        ALIASES.put("日历", new String[]{"com.coloros.calendar","calendar"});
-        ALIASES.put("设置", new String[]{"com.android.settings"});
-    }
-
-    /** Match launcher activities only. Ambiguous goals can be resolved by the next cloud step. */
-    private Intent resolveLaunch(String query) {
-        if (query == null || query.trim().isEmpty()) return null;
-        String q = query.trim().toLowerCase(Locale.ROOT);
-        PackageManager pm = getPackageManager();
-        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        String[] hints = ALIASES.get(q);
-        ComponentName match = null;
-        int best = 0;
-        for (ResolveInfo info : pm.queryIntentActivities(launcher,PackageManager.ResolveInfoFlags.of(0))) {
-            if (info.activityInfo == null) continue;
-            String pkg = info.activityInfo.packageName;
-            String label = info.loadLabel(pm).toString().trim().toLowerCase(Locale.ROOT);
-            int score = 0;
-            if (pkg.equalsIgnoreCase(q)) score = 100;
-            else if (label.equals(q)) score = 90;
-            else if (hints != null) {
-                for (String hint : hints) {
-                    if (pkg.equalsIgnoreCase(hint) || label.equalsIgnoreCase(hint)) { score = 80; break; }
-                }
-            } else if (label.length() >= 2 && (q.startsWith("打开" + label) || q.startsWith("进入" + label))) {
-                score = Math.min(70,label.length());
-            }
-            if (score > best) {
-                best = score;
-                match = new ComponentName(pkg,info.activityInfo.name);
-            }
-        }
-        return match == null ? null : Intent.makeMainActivity(match)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+    static boolean audioAllowed(String session,String pkg) {
+        ScreenTaskService service=bound;
+        Run run=service==null?null:service.current;
+        return run!=null && run.guard.sessionId.equals(session) && run.guard.grant.audio
+                && run.guard.grant.apps.get(0).equals(pkg) && run.licensed();
     }
 
     private final class Run {
@@ -196,7 +143,14 @@ public final class ScreenTaskService extends AccessibilityService {
         final String origin, token;
         final ScreenGuard guard;
         final Runnable completion;
-        final Runnable timeout = () -> abort("已达 8 分钟上限。");
+        final Runnable timeout = () -> abort("本次授权时间已用完。");
+        final ExecutorService leases=Executors.newSingleThreadExecutor();
+        final StudyRemote heartbeat=new StudyRemote();
+        volatile long acknowledged=SystemClock.elapsedRealtime();
+        boolean entered,asking;
+        ScreenWindow previous;
+        boolean accepted;
+        int failures;
         final BroadcastReceiver screenOff = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) { abort("已息屏，停止操控。"); }
         };
@@ -204,15 +158,18 @@ public final class ScreenTaskService extends AccessibilityService {
         String lastResult = "";
         int captureId;
 
-        Run(String origin, String token, String sessionId, Runnable completion) {
+        Run(String origin,String token,String sessionId,PhoneGrant grant,long remaining,Runnable completion) {
             this.origin = origin;
             this.token = token;
-            this.guard = new ScreenGuard(sessionId,SystemClock.elapsedRealtime());
+            this.guard = new ScreenGuard(sessionId,SystemClock.elapsedRealtime(),grant,remaining);
             this.completion = completion;
         }
 
         void release() {
             current = null;
+            PlaybackCaptureService.end(guard.sessionId);
+            heartbeat.cancel();
+            leases.shutdownNow();
             main.removeCallbacksAndMessages(null);
             remote.cancel();
             // A queued JPEG conversion still owns its HardwareBuffer and must close it.
@@ -253,6 +210,7 @@ public final class ScreenTaskService extends AccessibilityService {
             if (current != this) return false;
             try {
                 if (guard.expired(SystemClock.elapsedRealtime())) timeout.run();
+                else if (!licensed()) abort("暂时无法核对授权，停止操控。");
                 else if (!getSystemService(PowerManager.class).isInteractive()
                         || getSystemService(KeyguardManager.class).isKeyguardLocked())
                     abort("已锁屏，停止操控。");
@@ -262,91 +220,176 @@ public final class ScreenTaskService extends AccessibilityService {
             return current == this;
         }
 
-        void open(String name, boolean initial) {
-            worker.execute(() -> {
-                Intent resolved;
-                try { resolved = resolveLaunch(name); }
-                catch (RuntimeException unavailable) { resolved = null; }
-                Intent launch = resolved;
-                main.post(() -> {
-                    if (!alive()) return;
-                    try {
-                        if (launch != null) {
-                            startActivity(launch);
-                            lastResult = "已请求打开 " + launch.getComponent().getPackageName();
-                        } else if (initial) {
-                            lastResult = performGlobalAction(GLOBAL_ACTION_HOME) ? "已返回桌面" : "保持当前画面";
-                        } else lastResult = "open_app 未找到应用";
-                    } catch (RuntimeException unavailable) { lastResult = "无法打开应用"; }
-                    main.postDelayed(this::capture,1300);
-                });
+        boolean licensed() {
+            long now=SystemClock.elapsedRealtime();
+            return current==this && !guard.expired(now) && now-acknowledged<12000;
+        }
+
+        void watch() {
+            if (!alive()) return;
+            overlay.clock(guard,SystemClock.elapsedRealtime());
+            if (entered && !asking && !ScreenWindow.allowed(ScreenTaskService.this,guard.grant)) {
+                abort("窗口已离开授权范围。");
+                return;
+            }
+            main.postDelayed(this::watch,1000);
+        }
+
+        void checkLease() {
+            if (!alive()) return;
+            leases.execute(()->{
+                try {
+                    long sent=SystemClock.elapsedRealtime();
+                    JSONObject result=heartbeat.request(origin,token,new JSONObject().put("op","screen_lease")
+                            .put("sessionId",guard.sessionId));
+                    if (!Boolean.TRUE.equals(result.opt("active")) || !guard.sessionId.equals(result.opt("sessionId"))
+                            || result.optLong("remainingMs")<=0) {
+                        main.post(this::done);
+                        return;
+                    }
+                    acknowledged=sent;
+                    main.postDelayed(this::checkLease,3500);
+                } catch (Exception network) {
+                    main.postDelayed(this::checkLease,1300);
+                }
             });
         }
 
-        void capture() {
+        void open(String name) {
+            if (!guard.grant.apps.contains(name)) { abort("不能打开本次范围外的应用。"); return; }
             if (!alive()) return;
-            if (!guard.beginRound(SystemClock.elapsedRealtime())) {
+            try {
+                Intent launch=getPackageManager().getLaunchIntentForPackage(name);
+                if (launch==null || launch.getComponent()==null || !name.equals(launch.getComponent().getPackageName()))
+                    throw new IllegalArgumentException();
+                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                lastResult="已请求打开 "+name;
+                main.postDelayed(()->awaitApp(name,0),700);
+            } catch (RuntimeException unavailable) { abort("无法打开所选应用。"); }
+        }
+
+        void awaitApp(String pkg,int retries) {
+            if (!alive()) return;
+            if (ScreenWindow.allowed(ScreenTaskService.this,guard.grant)) {
+                try {
+                    if (pkg.contentEquals(getRootInActiveWindow().getPackageName())) {
+                        entered=true;
+                        accepted=true;
+                        capture();
+                        return;
+                    }
+                } catch (RuntimeException ignored) { }
+            }
+            if (retries>=8) abort("未能进入指定应用，已停止。");
+            else main.postDelayed(()->awaitApp(pkg,retries+1),450);
+        }
+
+        private final class Sample {
+            final ScreenWindow frame;
+            final String jpeg;
+            final long start;
+            String audio="";
+            Sample(ScreenWindow frame,String jpeg) {
+                this.frame=frame;
+                this.jpeg=jpeg;
+                start=SystemClock.elapsedRealtime();
+            }
+        }
+
+        void capture() { capture(false,null); }
+
+        void capture(boolean first,Sample sample) {
+            if (!alive()) return;
+            if (sample==null && !guard.beginRound(SystemClock.elapsedRealtime())) {
                 abort("已达到操控上限。");
                 return;
             }
-            overlay.status(guard.round(),"正在看屏");
-            worker.execute(() -> {
+            if (!ScreenWindow.allowed(ScreenTaskService.this,guard.grant)) { abort("已离开授权应用。"); return; }
+            overlay.status(guard.round(),first?(guard.grant.audio?"正在观察画面和声音":"正在观察画面"):"正在看屏");
+            worker.execute(()->{
                 try {
-                    ScreenWindow frame = ScreenWindow.inspect(ScreenTaskService.this);
-                    main.post(() -> screenshot(frame,frame.id < 0));
-                } catch (RuntimeException failure) { main.post(() -> abort("无法读取当前窗口。")); }
+                    if (!licensed()) return;
+                    ScreenWindow frame=new ScreenWindow(ScreenTaskService.this,guard.grant);
+                    if (sample!=null && (sample.frame.id!=frame.id || !sample.frame.pkg.equals(frame.pkg)))
+                        throw new ScreenWindow.Stop("观察期间窗口发生变化。");
+                    main.post(()->screenshot(frame,first,sample));
+                } catch (ScreenWindow.Stop stop) { main.post(()->abort(stop.getMessage())); }
+                catch (RuntimeException failure) { main.post(()->abort("无法读取当前窗口。")); }
             });
         }
 
-        void screenshot(ScreenWindow frame, boolean fullDisplay) {
-            if (!alive()) return;
-            int ticket = ++captureId;
-            Runnable failed = () -> {
-                if (current != this || captureId != ticket) return;
-                captureId++;
-                if (fullDisplay) abort("无法截取画面，已停止操控。");
-                else main.postDelayed(() -> screenshot(frame,true),500);
-            };
-            TakeScreenshotCallback callback = new TakeScreenshotCallback() {
-                @Override public void onFailure(int code) { failed.run(); }
+        boolean valid(ScreenWindow frame) { return licensed() && frame.current(ScreenTaskService.this); }
 
+        void screenshot(ScreenWindow frame,boolean first,Sample sample) {
+            if (!alive()) return;
+            if (!valid(frame)) { abort("截图前窗口已改变。"); return; }
+            int ticket=++captureId;
+            Runnable failed=()->{
+                if (current!=this || captureId!=ticket) return;
+                captureId++;
+                abort("无法截取所选应用的窗口，已停止。");
+            };
+            TakeScreenshotCallback callback=new TakeScreenshotCallback() {
+                @Override public void onFailure(int code) { failed.run(); }
                 @Override public void onSuccess(ScreenshotResult result) {
-                    if (ticket != captureId || !alive()) {
+                    if (ticket!=captureId || !alive() || !valid(frame)) {
                         result.getHardwareBuffer().close();
+                        failed.run();
                         return;
                     }
                     main.removeCallbacks(failed);
                     captureId++;
-                    worker.execute(() -> step(frame,fullDisplay,result));
+                    worker.execute(()->step(frame,first,sample,result));
                 }
             };
-            // Some devices never deliver a callback for a restricted window.
             main.postDelayed(failed,6000);
-            try {
-                if (fullDisplay) takeScreenshot(Display.DEFAULT_DISPLAY,getMainExecutor(),callback);
-                else takeScreenshotOfWindow(frame.id,getMainExecutor(),callback);
-            } catch (RuntimeException failure) { failed.run(); }
+            try { takeScreenshotOfWindow(frame.id,getMainExecutor(),callback); }
+            catch (RuntimeException blocked) { failed.run(); }
         }
 
-        void step(ScreenWindow frame, boolean fullDisplay, ScreenshotResult result) {
-            String jpeg;
+        void observe(ScreenWindow frame,String jpeg) {
+            Sample sample=new Sample(frame,jpeg);
+            long until=sample.start+5000;
+            if (guard.grant.audio) sample.audio=PlaybackCaptureService.sample(guard.sessionId,frame.pkg,until,()->valid(frame));
+            while (SystemClock.elapsedRealtime()<until && valid(frame)) SystemClock.sleep(120);
+            if (!valid(frame)) { main.post(()->abort("观察中断，已丢弃本次片段。")); return; }
+            main.post(()->capture(false,sample));
+        }
+
+        void step(ScreenWindow frame,boolean first,Sample sample,ScreenshotResult result) {
             try {
-                jpeg = ScreenWindow.jpeg(result);
-            } catch (ScreenWindow.Stop | RuntimeException | OutOfMemoryError failure) {
-                if (fullDisplay) main.post(() -> abort("无法处理画面，已停止操控。"));
-                else main.postDelayed(() -> screenshot(frame,true),500);
-                return;
-            }
-            try {
-                if (current != this) return;
-                JSONObject body = guard.step(jpeg,frame.pkg,frame.appLabel,frame.nodes(),
-                        frame.screen(fullDisplay),lastResult);
-                JSONObject response = remote.request(origin,token,body);
-                main.post(() -> accept(frame,response));
+                String jpeg=ScreenWindow.jpeg(result);
+                if (!valid(frame)) { main.post(()->abort("窗口已改变，未上传。")); return; }
+                if (first) { observe(frame,jpeg); return; }
+                JSONObject body=guard.step(jpeg,frame.pkg,frame.appLabel,frame.nodes(),frame.screen(),lastResult);
+                long ms=sample==null?0:SystemClock.elapsedRealtime()-sample.start;
+                boolean sound=sample!=null && !sample.audio.isEmpty();
+                if (sample!=null) {
+                    JSONObject clip=new JSONObject().put("ms",ms).put("firstImage",new JSONObject()
+                            .put("mime","image/jpeg").put("data",sample.jpeg));
+                    if (sound) clip.put("audioPcm",sample.audio);
+                    else if (guard.grant.audio) main.post(()->{
+                        if (current==this) overlay.status(guard.round(),"没有有效声音，仅分析画面");
+                    });
+                    body.put("observation",clip);
+                }
+                String proof=frame.media.proof(sample==null?null:sample.frame.media,ms,sound);
+                if (!proof.isEmpty()) body.put("playback",proof);
+                if (previous!=null) {
+                    boolean verified=accepted && (frame.different(previous) || !proof.isEmpty() && !previous.media.pause);
+                    if (verified) previous.learn(ScreenTaskService.this,frame,proof);
+                    failures=verified?0:failures+1;
+                    body.put("actionVerified",verified);
+                    previous=null;
+                }
+                body.put("stalled",failures>=2).put("skills",frame.skills(ScreenTaskService.this));
+                if (!valid(frame)) { main.post(()->abort("授权已变化，未上传。")); return; }
+                JSONObject response=remote.request(origin,token,body);
+                main.post(()->accept(frame,response));
             } catch (OutOfMemoryError failure) {
-                main.post(() -> abort("无法处理画面，已停止操控。"));
+                main.post(()->abort("当前设备无法处理该画面。"));
             } catch (Exception failure) {
-                main.post(() -> abort(StudyRemote.friendly(failure)));
+                main.post(()->abort(StudyRemote.friendly(failure)));
             }
         }
 
@@ -362,12 +405,13 @@ public final class ScreenTaskService extends AccessibilityService {
                 case "done":
                     done();
                     break;
-                case "ask": case "confirm":
-                    String kind = "confirm".equals(mode) ? response.optString("confirm_kind") : "";
-                    try { overlay.prompt(guard.round(),caption,kind,this::answer); }
+                case "ask":
+                    asking=true;
+                    try { overlay.prompt(guard.round(),caption,this::answer); }
                     catch (RuntimeException failure) { abort("无法显示提问，停止操控。"); }
                     break;
                 case "act":
+                    if (!valid(frame)) { abort("操作前窗口已变化，停止操控。"); return; }
                     overlay.status(guard.round(),caption.isEmpty() ? "正在操作" : caption);
                     execute(response.optJSONObject("action"),frame);
                     break;
@@ -378,30 +422,61 @@ public final class ScreenTaskService extends AccessibilityService {
             if (!alive() || !guard.answer(text,confirmed)) return;
             try {
                 overlay.collapse();
+                failures=0;
                 overlay.status(guard.round(),"已收到回复");
-                main.postDelayed(this::capture,800);
+                main.postDelayed(()->{asking=false; capture();},800);
             } catch (RuntimeException failure) { abort("无法收起提问，停止操控。"); }
         }
 
         void execute(JSONObject action, ScreenWindow frame) {
             try {
                 ScreenGuard.Action step = new ScreenGuard.Action(action);
+                previous=frame;
+                accepted=false;
                 switch (step.type) {
-                    case "open_app": open(step.text,false); return;
-                    case "home":
-                        lastResult = performGlobalAction(GLOBAL_ACTION_HOME) ? "已返回桌面" : "无法返回桌面";
+                    case "open_app": open(step.text); return;
+                    case "home": abort("不能离开本次范围。"); return;
+                    case "observe":
+                        previous=null;
+                        lastResult="在同一窗口观察前后画面";
+                        main.postDelayed(()->capture(true,null),450);
+                        return;
+                    case "wait":
+                        previous=null;
+                        lastResult="已等待页面加载";
                         break;
-                    case "wait": lastResult = "已等待页面加载"; break;
-                    default: lastResult = frame.execute(ScreenTaskService.this,step);
+                    default:
+                        // Don't block the overlay stop button on a slow accessibility tree.
+                        worker.execute(()->{
+                            try {
+                                if (!licensed()) return;
+                                ScreenWindow fresh=new ScreenWindow(ScreenTaskService.this,guard.grant);
+                                main.post(()->perform(frame,fresh,step));
+                            } catch (ScreenWindow.Stop failure) { main.post(()->abort(failure.getMessage())); }
+                            catch (RuntimeException unavailable) { main.post(()->abort("无法核对应用窗口。")); }
+                        });
+                        return;
                 }
-            } catch (ScreenWindow.Stop failure) {
-                lastResult = "操作未执行：" + failure.getMessage();
             } catch (IllegalArgumentException malformed) {
                 lastResult = "操作未执行，请检查动作参数。";
+            }
+            main.postDelayed(this::capture,900);
+        }
+
+        void perform(ScreenWindow frame,ScreenWindow fresh,ScreenGuard.Action step) {
+            if (!alive()) return;
+            try {
+                lastResult=frame.execute(ScreenTaskService.this,fresh,step,()->valid(fresh));
+                accepted=true;
+            } catch (SecurityException sensitive) {
+                abort("涉及敏感操作，已交还手机。");
+                return;
+            } catch (ScreenWindow.Stop failure) {
+                lastResult = "操作未执行：" + failure.getMessage();
             } catch (RuntimeException unavailable) {
                 lastResult = "操作失败，请重新观察。";
             }
-            main.postDelayed(this::capture,1200);
+            main.postDelayed(this::capture,900);
         }
     }
 }

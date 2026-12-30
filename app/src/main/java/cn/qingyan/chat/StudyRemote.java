@@ -86,18 +86,25 @@ final class StudyRemote {
     }
 
     JSONObject request(String origin, String token, JSONObject command) throws Exception {
+        return request(origin,token,command,null);
+    }
+
+    interface Chunks { void append(String text) throws Exception; }
+
+    JSONObject request(String origin, String token, JSONObject command, Chunks chunks) throws Exception {
         try {
             check();
             byte[] body = command.toString().getBytes(StandardCharsets.UTF_8);
             if (body.length > 8 * MIB) throw new Problem("上传内容超过 8 MB，请拆分文件。");
             HttpsURLConnection c = open(origin,token,"/api");
             String op = command.optString("op");
+            if ("screen_lease".equals(op)) { c.setReadTimeout(4000); c.setConnectTimeout(4000); }
             if ("chat".equals(op) || "decision".equals(op) || "screen_step".equals(op))
                 c.setReadTimeout(120000);
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(body.length);
             c.setRequestMethod("POST");
-            c.setRequestProperty("Accept", "application/json");
+            c.setRequestProperty("Accept",chunks==null?"application/json":"application/x-ndjson, application/json");
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             try (OutputStream out = c.getOutputStream()) {
                 check();
@@ -107,6 +114,9 @@ final class StudyRemote {
             check();
             if (status != 200) throw httpError(status);
             try (InputStream in = c.getInputStream()) {
+                String mime = c.getContentType();
+                if (chunks!=null && mime!=null && "application/x-ndjson".equalsIgnoreCase(mime.split(";",2)[0].trim()))
+                    return readChat(in,token,chunks);
                 ByteArrayOutputStream buffer = new ByteArrayOutputStream();
                 byte[] block = new byte[8192];
                 // A screen step includes the device view plus the complete model decision.
@@ -127,6 +137,46 @@ final class StudyRemote {
             check();
             throw new Problem(friendly(e));
         } finally { finish(); }
+    }
+
+    // Decode a complete UTF-8 line only. One final receipt is required before marking a chat as sent.
+    JSONObject readChat(InputStream in, String token, Chunks chunks) throws Exception {
+        ByteArrayOutputStream line = new ByteArrayOutputStream();
+        byte[] block = new byte[8192];
+        int count, total=0, chars=0;
+        while ((count=in.read(block))!=-1) {
+            check();
+            total+=count;
+            if (total>2*MIB) throw new Problem("云端回复超过限制。");
+            int begin=0;
+            for (int i=0;i<count;i++) {
+                if (block[i]!='\n') continue;
+                line.write(block,begin,i-begin);
+                begin=i+1;
+                if (line.size()==0) continue;
+                JSONObject frame=new JSONObject(line.toString("UTF-8"));
+                line.reset();
+                if (frame.toString().contains(token)) throw new Problem("云端回复异常。");
+                if (Boolean.TRUE.equals(frame.opt("done"))) {
+                    if (frame.has("error")) throw httpError(frame.optInt("status",500));
+                    JSONObject receipt=frame.optJSONObject("data");
+                    if (receipt==null || !Boolean.TRUE.equals(receipt.opt("ok")))
+                        throw new Problem("未收到完整消息回执。");
+                    return receipt;
+                }
+                if (frame.opt("delta") instanceof String) {
+                    String text=frame.getString("delta");
+                    chars+=text.length();
+                    if (chars>11000) throw new Problem("云端回复超过限制。");
+                    check();
+                    chunks.append(text);
+                } else if (!frame.optBoolean("started") && !frame.optBoolean("ping")) {
+                    throw new Problem("流式消息格式异常。");
+                }
+            }
+            line.write(block,begin,count-begin);
+        }
+        throw new Problem("回复中断，请刷新或重试原消息。");
     }
 
     interface EventListener {

@@ -24,13 +24,14 @@ final class ScreenOverlay {
     private final WindowManager.LayoutParams layout;
     private final LinearLayout card;
     private final TextView status;
+    private String caption="准备中";
     private final Button stop;
 
     ScreenOverlay(AccessibilityService service, Runnable onStop) {
         this.service = service;
         windows = service.getSystemService(WindowManager.class);
         layout = new WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_SECURE,
                 PixelFormat.TRANSLUCENT);
         layout.gravity = Gravity.TOP | Gravity.END;
         layout.x = layout.y = dp(8);
@@ -44,7 +45,7 @@ final class ScreenOverlay {
         status = new TextView(service);
         status.setTextColor(0xffffffff);
         status.setTextSize(14);
-        status.setSingleLine(true);
+        status.setMaxLines(2);
         status.setEllipsize(TextUtils.TruncateAt.END);
         status.setMaxWidth(dp(188));
         status.setPadding(dp(10),0,dp(8),0);
@@ -82,19 +83,27 @@ final class ScreenOverlay {
     }
 
     void status(int round, String caption) {
-        status.setText("Lunacia " + round + "/" + ScreenGuard.MAX_ROUNDS + " · " + caption);
+        this.caption=caption;
+        int i=status.getText().toString().indexOf('\n');
+        if (i>0) status.setText(status.getText().toString().substring(0,i)+"\n"+caption);
     }
 
-    void prompt(int round, String caption, String kind, Reply reply) {
-        boolean confirm = !kind.isEmpty();
-        status(round,confirm ? "等待确认" : "等待回复");
-        stop.setText(confirm ? "停止" : "结束操控");
+    void clock(ScreenGuard guard,long now) {
+        long seconds=(guard.remaining(now)+999)/1000;
+        String mode=guard.grant.label()+(guard.grant.audio?" · 声音":"");
+        status.setText(mode+"  "+seconds/60+":"+((seconds%60)<10?"0":"")+seconds%60
+                +"  "+guard.round()+"/"+guard.limit+"\n"+caption);
+    }
+
+    void prompt(int round, String caption, Reply reply) {
+        status(round,"等待回复");
+        stop.setText("结束操控");
         LinearLayout body = new LinearLayout(service);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(10),dp(6),dp(10),dp(10));
         TextView title = new TextView(service);
-        title.setText(!confirm ? "她想问你" : "payment".equals(kind) ? "确认付款 / 转账" : "确认发送消息");
-        title.setTextColor(confirm ? 0xffffce89 : 0xffc3baff);
+        title.setText("她想问你");
+        title.setTextColor(0xffc3baff);
         title.setTextSize(17);
         body.addView(title);
         TextView detail = new TextView(service);
@@ -107,7 +116,7 @@ final class ScreenOverlay {
         EditText input = new EditText(service);
         input.setTextColor(0xff24253a);
         input.setHintTextColor(0xff65657a);
-        input.setHint(confirm ? "附言（选填）" : "输入你的回复");
+        input.setHint("输入回复，请勿提供密码或验证码");
         input.setMaxLines(3);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(800)});
         input.setBackground(shape(0xfff5f4ff,12));
@@ -116,10 +125,8 @@ final class ScreenOverlay {
 
         LinearLayout actions = new LinearLayout(service);
         actions.setPadding(0,dp(10),0,0);
-        Button secondary = button(confirm ? "拒绝这步" : "继续",0xff494961,
-                v -> reply.submit(confirm ? input.getText().toString() : "继续",confirm ? Boolean.FALSE : null));
-        Button primary = button(confirm ? "确认执行" : "发送回复",0xff6253ce,
-                v -> reply.submit(input.getText().toString(),confirm ? Boolean.TRUE : null));
+        Button secondary = button("继续",0xff494961,v -> reply.submit("继续",null));
+        Button primary = button("发送回复",0xff6253ce,v -> reply.submit(input.getText().toString(),null));
         LinearLayout.LayoutParams left = new LinearLayout.LayoutParams(0,-2,1);
         left.rightMargin = dp(8);
         actions.addView(secondary,left);

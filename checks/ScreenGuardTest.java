@@ -66,21 +66,8 @@ public final class ScreenGuardTest {
         expect("继续".equals(step(guard).getString("userReply")),"non-empty continue");
         expect(guard.accept(response(2,"ask",""),START) && guard.answer("第一条",null),"text reply");
         expect("第一条".equals(step(guard).getString("userReply")),"reply on wire");
-        expect(guard.accept(response(3,"confirm","send_message"),START),"confirm message");
-        expect(!guard.beginRound(START) && !guard.answer("好",null),"blocked on choice");
-        expect(guard.answer("只看不发",false) && !guard.answer("",true),"decline once");
-        body = step(guard);
-        expect(Boolean.FALSE.equals(body.get("confirmed")) && "只看不发".equals(body.getString("userReply")),
-                "refusal resumes session");
-        expect(guard.accept(response(4,"act",""),START),"alternative after refusal");
-        body = step(guard);
-        expect(!body.has("confirmed") && !body.has("userReply"),"decline consumed");
-        expect(guard.accept(response(5,"confirm","payment"),START) && guard.answer("",true),"payment");
-        body = step(guard);
-        expect(Boolean.TRUE.equals(body.get("confirmed")) && !body.has("userReply"),"optional comment");
-        expect(guard.accept(response(6,"act","payment"),START),"confirmed act");
-        expect(!step(guard).has("confirmed") && !guard.accept(response(7,"act","payment"),START),
-                "single-use confirmation");
+        expect(!guard.accept(response(3,"confirm","send_message"),START),"hand off sending");
+        expect(!guard.answer("",true) && !guard.beginRound(START),"permission cannot resume a closed session");
     }
 
     private static void invalidResponses() throws Exception {
@@ -93,18 +80,18 @@ public final class ScreenGuardTest {
         ScreenGuard guard = new ScreenGuard(SID,START);
         expect(guard.beginRound(START) && guard.accept(response(0,"done",""),START)
                 && !guard.beginRound(START),"remote stop while waiting");
-        for (boolean yes : new boolean[]{true,false}) {
-            guard = new ScreenGuard(SID,START);
-            expect(guard.beginRound(START) && guard.accept(response(1,"confirm","payment"),START)
-                    && guard.answer("",yes) && guard.beginRound(START),"payment decision");
-            expect(!guard.accept(response(2,"act",yes ? "send_message" : "payment"),START),
-                    "no switched or refused confirmation");
+        for (String decision:new String[]{"act","ask","confirm"}) {
+            for (String kind:new String[]{"payment","send_message","authorization","delete"}) {
+                guard = new ScreenGuard(SID,START);
+                expect(guard.beginRound(START) && !guard.accept(response(1,decision,kind),START),"hand off "+kind);
+                expect(!guard.answer("同意",true) && !guard.beginRound(START),"no approval by chat");
+            }
         }
     }
 
     private static void actions() throws Exception {
         for (String type : new String[]{"open_app","click","tap","input","scroll_forward","scroll_backward",
-                "back","home","wait"}) {
+                "back","observe","wait"}) {
             JSONObject raw = new JSONObject().put("type",type);
             if ("open_app".equals(type)) raw.put("target","微信");
             if ("tap".equals(type)) raw.put("x",520).put("y",1200);

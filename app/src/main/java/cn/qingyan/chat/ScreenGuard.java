@@ -8,25 +8,35 @@ import org.json.JSONObject;
 final class ScreenGuard {
     static final int MAX_ROUNDS = 30;
     static final long DURATION_MS = 480_000L;
-    private enum Phase { READY, WAITING, ASK, CONFIRM, DONE }
+    private enum Phase { READY, WAITING, ASK, DONE }
 
     final String sessionId;
     private final long start;
+    final PhoneGrant grant;
+    final long duration;
+    final int limit;
     private Phase phase = Phase.READY;
     private int rounds;
-    private String kind = "", userReply = "";
-    private Boolean confirmed;
+    private String userReply = "";
 
     ScreenGuard(String sessionId, long start) {
-        this.sessionId = sessionId;
-        this.start = start;
+        this(sessionId,start,null,DURATION_MS);
     }
 
-    boolean expired(long now) { return now < start || now - start >= DURATION_MS; }
+    ScreenGuard(String sessionId, long start, PhoneGrant grant, long duration) {
+        this.sessionId = sessionId;
+        this.start = start;
+        this.grant = grant;
+        this.limit = grant == null ? MAX_ROUNDS : grant.rounds();
+        this.duration = grant == null ? DURATION_MS : Math.min(grant.duration(),duration);
+    }
+
+    long remaining(long now) { return now < start ? 0 : Math.max(0,duration-(now-start)); }
+    boolean expired(long now) { return remaining(now)==0; }
     int round() { return rounds; }
 
     boolean beginRound(long now) {
-        if (phase != Phase.READY || expired(now) || rounds >= MAX_ROUNDS) return false;
+        if (phase != Phase.READY || expired(now) || rounds >= limit) return false;
         phase = Phase.WAITING;
         rounds++;
         return true;
@@ -34,13 +44,12 @@ final class ScreenGuard {
 
     JSONObject step(String jpeg, String pkg, String appLabel, JSONArray nodes,
                     JSONObject screen, String lastResult) throws JSONException {
-        if (phase != Phase.WAITING) throw new IllegalStateException();
-        JSONObject body = new JSONObject().put("op","screen_step").put("sessionId",sessionId)
+        if (phase != Phase.WAITING || (grant != null && !grant.apps.contains(pkg))) throw new IllegalStateException();
+        JSONObject body = new JSONObject().put("op","screen_step").put("sessionId",sessionId).put("round",rounds)
                 .put("image",new JSONObject().put("mime","image/jpeg").put("data",jpeg))
                 .put("pkg",pkg).put("appLabel",appLabel).put("nodes",nodes).put("screen",screen)
                 .put("lastActionResult",lastResult);
         if (!userReply.isEmpty()) body.put("userReply",userReply);
-        if (confirmed != null) body.put("confirmed",confirmed);
         return body;
     }
 
@@ -54,36 +63,29 @@ final class ScreenGuard {
         phase = Phase.DONE;
         // Expiry and an external stop can finish without incrementing the cloud round.
         if ("done".equals(decision)) return "done".equals(screen.optString("status"));
-        if (!"running".equals(screen.optString("status")) || rounds >= MAX_ROUNDS
+        if (!nextKind.isEmpty() || grant != null && !grant.matches(screen)) return false;
+        if (!"running".equals(screen.optString("status")) || rounds >= limit
                 || rounds != screen.optInt("round")) return false;
         switch (decision) {
             case "act":
-                if (response.optJSONObject("action") == null || (!nextKind.isEmpty()
-                        && !(Boolean.TRUE.equals(confirmed) && kind.equals(nextKind)))) return false;
+                if (response.optJSONObject("action")==null) return false;
                 phase = Phase.READY;
                 break;
             case "ask":
-            case "confirm":
                 if (response.optString("caption").trim().isEmpty()) return false;
-                if ("confirm".equals(decision)) {
-                    if (!"send_message".equals(nextKind) && !"payment".equals(nextKind)) return false;
-                    phase = Phase.CONFIRM;
-                } else phase = Phase.ASK;
+                phase = Phase.ASK;
                 break;
             default: return false;
         }
-        kind = nextKind;
         userReply = "";
-        confirmed = null;
         return true;
     }
 
     boolean answer(String text, Boolean choice) {
-        if (phase != (choice == null ? Phase.ASK : Phase.CONFIRM)) return false;
+        if (choice!=null || phase!=Phase.ASK) return false;
         userReply = text.trim();
         // The server requires a non-empty reply for an ask, including the continue button.
-        if (choice == null && userReply.isEmpty()) userReply = "继续";
-        confirmed = choice;
+        if (userReply.isEmpty()) userReply = "继续";
         phase = Phase.READY;
         return true;
     }
@@ -104,17 +106,22 @@ final class ScreenGuard {
                     value = string(action,"target","app","appLabel","packageName","pkg").trim();
                     if (value.isEmpty()) throw new IllegalArgumentException();
                     break;
-                case "click": case "input": case "scroll_forward": case "scroll_backward":
+                case "click": case "input": case "search": case "scroll_forward": case "scroll_backward":
                     for (String key : new String[]{"target","id","nodeId","node","index"}) {
                         if (!action.isNull(key)) { id = number(action,key); break; }
                     }
                     if ("click".equals(type) && id == 0) throw new IllegalArgumentException();
-                    if ("input".equals(type)) {
+                    if ("input".equals(type) || "search".equals(type)) {
                         value = string(action,"text");
-                        if (value.isEmpty()) throw new IllegalArgumentException();
+                        if (value.trim().isEmpty() || value.length()>300 || value.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))
+                            throw new IllegalArgumentException();
                     }
                     break;
-                case "tap": case "back": case "home": case "wait": break;
+                case "skill":
+                    value = string(action,"name");
+                    if (!"play".equals(value) && !"search_box".equals(value)) throw new IllegalArgumentException();
+                    break;
+                case "tap": case "back": case "wait": case "observe": break;
                 default: throw new IllegalArgumentException();
             }
             target = id;

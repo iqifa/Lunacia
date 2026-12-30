@@ -5,7 +5,7 @@ import org.json.JSONObject;
 
 /** Bind each one-tap approval to the request shown in the last device view. */
 final class PhoneAction {
-    final String id, kind, target, reason;
+    final String id, kind, target, reason, mode;
     final long issued, expires;
 
     static PhoneAction read(JSONObject data, String id, String status, long now) throws Exception {
@@ -26,6 +26,8 @@ final class PhoneAction {
     private PhoneAction(JSONObject item) throws Exception {
         id = item.getString("id");
         kind = item.optString("kind");
+        mode = item.optString("mode","task");
+        if (!"task".equals(mode) && !("explore".equals(mode) && "screen_task".equals(kind))) throw invalid();
         issued = item.optLong("at",-1);
         expires = item.getLong("expires");
         target = item.optString("target","");
@@ -72,8 +74,15 @@ final class PhoneAction {
     }
 
     JSONObject verifyScreen(JSONObject data, long approvedAt, long now) throws Exception {
-        verify(read(data,id,"approved",now),approvedAt);
+        return verifyScreen(data,approvedAt,now,null);
+    }
+
+    JSONObject verifyScreen(JSONObject data, long approvedAt, long now, PhoneGrant grant) throws Exception {
+        PhoneAction approved = read(data,id,"approved",now);
+        verify(approved,approvedAt,grant == null ? ScreenGuard.DURATION_MS : grant.duration());
         JSONObject screen = data.optJSONObject("screen");
+        if (grant != null && (!grant.mode.equals(mode) || !grant.matches(screen)
+                || screen.optLong("startedAt")+screen.optLong("maxDurationMs") != approved.expires)) throw invalid();
         String sessionId = data.optString("sessionId");
         if (!"screen_task".equals(kind) || screen == null || !sessionId.matches("[a-f0-9]{32}")
                 || !sessionId.equals(screen.optString("sessionId")) || !id.equals(screen.optString("requestId"))
@@ -86,7 +95,12 @@ final class PhoneAction {
     void verify(PhoneAction approved, long approvedAt) throws Exception {
         // The server sets the grant duration. Allow a small amount of clock skew.
         long duration = "screen_task".equals(kind) ? ScreenGuard.DURATION_MS : 300_000L;
+        verify(approved,approvedAt,duration);
+    }
+
+    private void verify(PhoneAction approved, long approvedAt, long duration) throws Exception {
         if (!id.equals(approved.id) || !kind.equals(approved.kind)
+                || !mode.equals(approved.mode)
                 || !target.equals(approved.target) || !reason.equals(approved.reason)
                 || issued != approved.issued || approved.expires > approvedAt + duration + 30_000L)
             throw invalid();

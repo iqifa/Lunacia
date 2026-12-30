@@ -38,7 +38,7 @@ if ($Preview) {
 }
 [IO.File]::WriteAllText("$build\AndroidManifest.xml",$definition,[Text.UTF8Encoding]::new($false))
 Invoke-LunaciaTool "$Tools\aapt2.exe" @('compile','--dir',"$main\res",'-o',"$build\res.zip")
-Invoke-LunaciaTool "$Tools\aapt2.exe" @('link','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--version-code','4','--version-name','3.0.0','--manifest',"$build\AndroidManifest.xml",'-A',"$main\assets",'-o',"$build\raw.apk","$build\res.zip")
+Invoke-LunaciaTool "$Tools\aapt2.exe" @('link','-I',$android,'--min-sdk-version','26','--target-sdk-version','35','--version-code','5','--version-name','3.1.0','--manifest',"$build\AndroidManifest.xml",'-A',"$main\assets",'-o',"$build\raw.apk","$build\res.zip")
 $sources=(Get-ChildItem -Recurse -LiteralPath "$main\java" -Filter '*.java').FullName
 $null=New-Item -ItemType Directory -Path "$build\classes","$build\dex"
 Invoke-LunaciaTool "$bin\javac.exe" (@('-J-Duser.language=en','-encoding','UTF-8','-g:none','-source','8','-target','8','-bootclasspath',"$android;$Tools\core-lambda-stubs.jar",'-d',"$build\classes") + $sources)
@@ -57,7 +57,7 @@ if (!(Test-Path -LiteralPath $keyFile)) {
     [IO.File]::WriteAllText($passFile,[Convert]::ToBase64String($bytes),[Text.Encoding]::ASCII)
     Invoke-LunaciaTool "$bin\keytool.exe" @('-genkeypair','-noprompt','-keystore',$keyFile,'-storetype','PKCS12','-storepass:file',$passFile,'-keypass:file',$passFile,'-alias','qingyan','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Lunacia Personal Build')
 }
-$apk=if ($Preview) { "$Destination\Lunacia-3.0-preview.apk" } else { "$Destination\Lunacia-3.0.apk" }
+$apk=if ($Preview) { "$Destination\Lunacia-3.1-preview.apk" } else { "$Destination\Lunacia-3.1.apk" }
 Invoke-LunaciaTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'sign','--ks',$keyFile,'--ks-key-alias','qingyan','--ks-pass',"file:$passFile",'--v4-signing-enabled','false','--out',$apk,"$build\aligned.apk")
 Invoke-LunaciaTool "$bin\java.exe" @('-jar',"$Tools\lib\apksigner.jar",'verify','--verbose','--print-certs',$apk)
 Invoke-LunaciaTool "$Tools\zipalign.exe" @('-c','-p','4',$apk)

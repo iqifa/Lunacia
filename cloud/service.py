@@ -4,9 +4,10 @@ from collections import deque
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from mind import *
-from notebook import chat_prompt, chat_result, name, prompt, save_result, reject_prompt, reject_result, skip_writing
+from notebook import (chat_prompt, chat_result, name, prompt, save_result, reject_prompt,
+                      reject_result, skip_writing, digest_memory, can_request)
 from gateway import encode
-import screen, thoughtlog
+import screen, thoughtlog, session_policy, curiosity
 
 class Store:
     def __init__(self,path,key):
@@ -35,14 +36,21 @@ class Store:
     def close(self):
         self.db.close()
 
-DEVICE={"sync","chat","share","decision","book","remove_book","screen_start","screen_step","screen_stop"}
+DEVICE={"sync","chat","share","decision","book","remove_book","screen_start","screen_step","screen_stop","screen_lease"}
 ADMIN={"admin","settings","drives","wake","pause","delete","remember","reset","remove_book"}
 
 class Service:
     def __init__(self,store,api,clock=now,rng=None):
         self.store=store;self.api=api;self.clock=clock;self.rng=rng or random.SystemRandom()
         self.lock=threading.RLock()
+        # A dedicated chat slot. Other lanes never hold the state lock during I/O.
         self.busy=None;self.version=0
+        self.jobs={}
+        self.chat_epoch=0
+        self.memory_due=threading.Event()
+        self.memory_retry=0
+        self.memory_notice=""
+        self.memory_managed=False
         self.log_dir=store.path.parent/"logs"
         self.events=deque(maxlen=100)
         self.condition=threading.Condition()
@@ -122,7 +130,11 @@ class Service:
     def view(self,admin,notice=""):
         s=self.s;p=s["settings"]
         b=s["book"]
-        out=dict(ok=True,name=name(s),activity=(self.busy or s["activity"]) if not p["paused"] else "已暂停",
+        jobs=dict(self.jobs)
+        if self.busy: jobs["chat"]=self.busy
+        active=self.busy or next(iter(jobs.values()),s["activity"])
+        out=dict(ok=True,name=name(s),activity=active if not p["paused"] else "已暂停",
+                 jobs=jobs,features={"streamChat":True,"phoneScope":True,"audio":bool(getattr(self.api,"av_ready",False))},
                  paused=p["paused"],auto=p["auto"],next=s["next"],mood=mood(s),notice=notice,
                  quiet=quiet(p,self.clock()) or p["paused"],
                  book={"name":b["name"],"progress":b["progress"]} if b else None,
@@ -143,7 +155,9 @@ class Service:
             out.update({k:s[k] for k in GROUPS})
             out.update(settings=p,drives={k:round(v,1) for k,v in s["drives"].items()},
                        usage={**s["usage"],"model":self.api.model},modelReady=self.api.ready,
-                       searchReady=self.api.search_ready,busy=bool(self.busy),effects=EFFECTS,
+                       searchReady=self.api.search_ready,busy=bool(jobs),effects=EFFECTS,
+                       pendingTurns=len(s["pending"]),memoryNotice=self.memory_notice,
+                       topics=curiosity.table(s,self.clock())[:12],writingUntil=curiosity.pause(s,self.clock()),
                        inclination=s.get("inclination",{}),driveLog=s.get("driveLog",[]),
                        workingThoughts=s["workingThoughts"],thoughtLog=recent,
                        targets=TARGET,half=HALF,eventNames=NAMES)
@@ -179,6 +193,7 @@ class Service:
         if p["web"] and (not self.api.search_ready or not p["interests"]) and not p["paused"] and op!="pause":
             raise Fault("请先在「性格设置」中填写公开兴趣，再开启联网搜索。")
         if not p["remember"]: self.s["pending"]=[]
+        self.memory_retry=0;self.memory_notice=""
         self.s["settings"]=p
         if not p["phone"] or p["paused"] or ("auto" in q and not p["auto"]):
             revoke(self.s)
@@ -195,14 +210,15 @@ class Service:
         if op=="approve" and prev=="pending":
             minutes=c.get("minutes",8 if target["kind"]=="screen_task" else 5)
             if not self.s["settings"]["phone"] or self.s["settings"]["paused"]: raise Fault("已停用手机操作。",409)
-            if type(minutes)!=int or not 1<=minutes<=10: raise Fault("授权时长为 1 到 10 分钟。")
+            maximum=15 if target["kind"]=="screen_task" else 10
+            if type(minutes)!=int or not 1<=minutes<=maximum: raise Fault(f"授权时长为 1 到 {maximum} 分钟。")
             target.update(status="approved",expires=t+minutes*60000)
         elif op in ("reject","revoke") and prev in ("pending","approved"):
             target["status"]="rejected" if op=="reject" else "revoked"
             if op=="reject": target["rejectReason"]=clean(c.get("reason"),500)
             if (screen.running(self.s) or {}).get("requestId")==target["id"]:
                 screen.finish(self.s,t,"用户收回了手机授权。")
-        elif op=="done" and prev in ("approved","expired"):
+        elif op=="done" and prev=="approved":
             if (screen.running(self.s) or {}).get("requestId")==target["id"]:
                 raise Fault("请通过看屏会话结束本次操作。",409)
             target["status"]="done"
@@ -220,24 +236,26 @@ class Service:
             request=self.decision(c,t)
             # The owner's choice must survive model, budget and network failures.
             self.persist(notify=True)
-            if (request["status"]!="rejected" or not self.api.ready or self.busy or
+            if (request["status"]!="rejected" or not self.api.ready or self.busy or "reject" in self.jobs or
                     self.s["settings"]["paused"]):
                 return self.view(False)
             version=self.version
             msg=reject_prompt(self.s,request,t)
-            self.busy="正在回应拒绝"
+            epoch=self.chat_epoch
+            self.jobs["reject"]="正在回应拒绝"
         try:
             result=self.charge(version,self.api.quote(msg,900),lambda:self.api.ask(msg,900),False)
             with self.lock:
                 self.guard(version)
                 finish=self.touch()
-                reject_result(self.s,request,result,finish)
-                self.commit_result("phone_reject",result,finish)
+                if epoch==self.chat_epoch and not self.busy:
+                    reject_result(self.s,request,result,finish)
+                    self.commit_result("phone_reject",result,finish)
                 notice=""
         except Exception:
             notice="已拒绝申请，暂时没有收到回应。"
         finally:
-            with self.lock: self.busy=None
+            with self.lock: self.jobs.pop("reject",None)
         with self.lock: return self.view(False,notice)
 
     def screen_view(self,step=None):
@@ -261,29 +279,44 @@ class Service:
                 if c.get("requestId") is not None:
                     request=next((r for r in s["requests"] if r["id"]==c["requestId"]),None)
                     if not request or request["kind"]!="screen_task": raise Fault("找不到看屏申请。",409)
+                scope=session_policy.grant(c,request,bool(getattr(self.api,"av_ready",False)))
+                if request:
                     if request["status"]=="pending" and c.get("approve") is True:
-                        self.decision({"id":request["id"],"decision":"approve"},t)
+                        self.decision({"id":request["id"],"decision":"approve","minutes":scope["minutes"]},t)
                     if request["status"]!="approved": raise Fault("看屏申请尚未批准或已失效。",409)
-                screen.start(s,c,t,request)
+                screen.start(s,c,t,request,scope)
                 self.persist(notify=True)
                 return self.screen_view()
             current=s.get("screen")
             if not current or current["sessionId"]!=c.get("sessionId"): raise Fault("找不到看屏会话。",409)
+            if op=="screen_lease":
+                remaining=max(0,current["startedAt"]+current["maxDurationMs"]-t)
+                return dict(ok=True,sessionId=current["sessionId"],active=bool(screen.running(s)),remainingMs=remaining)
             if current["status"]=="done": return self.screen_view()
             if op=="screen_stop":
                 screen.finish(s,t,clean(c.get("reason"),500) or "用户结束了看屏。")
                 self.persist(notify=True)
                 return self.screen_view()
             if not s["settings"]["phone"] or s["settings"]["paused"]: raise Fault("已停用手机操作。",409)
-            if self.busy: raise Fault("伙伴正在处理上一件事，请稍后再试。",409)
+            if "screen" in self.jobs: raise Fault("正在处理上一帧画面。",409)
             if not self.api.ready: raise Fault("请先在服务器设置模型、密钥和单价。",503)
             version=self.version
+            if current["scope"].get("dedicatedModel",False) is not bool(getattr(self.api,"av_ready",False)):
+                raise Fault("视听模型配置已改变，请重新授权。",409)
+            clip=session_policy.observe(current,c)
             msg=screen.prompt(s,c,t)
             images=[c["image"]] if c.get("image") is not None else None
-            self.busy="正在看手机"
+            if clip: images=[clip["firstImage"],c["image"]]
+            self.jobs["screen"]="正在看手机"
         try:
-            cost=self.api.quote(msg,1200,images=images)
-            result=self.charge(version,cost,lambda:self.api.ask(msg,1200,images=images),False,session=current)
+            if getattr(self.api,"av_ready",False):
+                observe=self.api.prepare_av(msg,images,clip.get("audioPcm"),clip.get("ms",8000))
+                cost=self.api.av_cost
+            else:
+                if "audioPcm" in clip: raise Fault("当前服务未配置视听模型。",409)
+                cost=self.api.quote(msg,1200,images=images)
+                observe=lambda:self.api.ask(msg,1200,images=images)
+            result=self.charge(version,cost,observe,current["scope"]["mode"]=="explore",session=current)
             with self.lock:
                 self.guard(version)
                 finish=self.touch()
@@ -294,7 +327,7 @@ class Service:
                 self.commit_result("screen_step",step,finish)
                 return self.screen_view(step)
         finally:
-            with self.lock: self.busy=None
+            with self.lock: self.jobs.pop("screen",None)
 
     def handle(self,c,role):
         if not isinstance(c,dict) or not isinstance(c.get("op"),str): raise Fault("请输入有效命令。")
@@ -302,7 +335,7 @@ class Service:
         if role not in ("admin","device") or op not in (ADMIN if admin else DEVICE): raise Fault("此令牌无权执行该操作。",403)
         if op in ("chat","wake"): return self.run(c,admin)
         if op=="decision": return self.decide(c)
-        if op in ("screen_start","screen_step","screen_stop"): return self.control(c)
+        if op in ("screen_start","screen_step","screen_stop","screen_lease"): return self.control(c)
         with self.lock:
             t=self.touch();s=self.s;book=False;notice=""
             if op in ("sync","admin"): return self.view(admin)
@@ -329,12 +362,18 @@ class Service:
                     screen.finish(s,t,"申请已删除，结束看屏。")
                 if group=="messages":
                     s["pending"]=[x for x in s["pending"] if rid not in x["source"]]
+                current=s.get("screen")
+                if group=="activities" and current and current.get("recordId")==rid:
+                    s["screen"]=None
+                    for req in s["requests"]:
+                        if req["id"]==current.get("requestId"): req.pop("result",None)
                 for group2 in ("memories","traits","thoughts"):
                     s[group2]=[x for x in s[group2] if rid not in x.get("source",[])]
                 self.version+=1
             elif op=="reset":
                 if c.get("confirm")!="RESET": raise Fault("请明确确认清空。")
                 u=s["usage"];self.s=initial(t);self.s["usage"]=u;book=None
+                self.memory_retry=0;self.memory_notice=""
                 self.version+=1;notice="个人数据已清空，用量记录保留到本计费周期结束。"
             elif op=="book":
                 text=c.get("text")
@@ -382,7 +421,53 @@ class Service:
             self.guard(version)
         return data
 
-    def run(self,c,admin,scheduled=False):
+    def compact(self):
+        """A single retryable batch. Only acknowledge the same six source pairs."""
+        with self.lock:
+            t=self.touch();s=self.s;p=s["settings"]
+            if (not p["remember"] or p["paused"] or not self.api.ready or len(s["pending"])<6
+                    or "memory" in self.jobs or t<self.memory_retry):
+                return False
+            batch=copy.deepcopy(s["pending"][:6])
+            version=self.version
+            msg=prompt(s,"compress",t,self.rng)
+            self.jobs["memory"]="整理记忆"
+        try:
+            digest=self.charge(version,self.api.quote(msg,900),lambda:self.api.ask(msg,900),True)
+            with self.lock:
+                self.guard(version)
+                if s["pending"][:6]!=batch: return False
+                if digest.get("_plain") or not clean(digest.get("text")):
+                    raise Fault("未收到有效摘要。",502)
+                digest_memory(s,digest,self.touch())
+                self.memory_notice=""
+                self.persist(notify=True)
+                return True
+        except Exception as exc:
+            with self.lock:
+                if version==self.version:
+                    quota=isinstance(exc,Fault) and exc.status==429
+                    self.memory_retry=self.clock()+(HOUR if quota else 10*60000)
+                    self.memory_notice=("额度不足，记忆整理已暂缓。" if quota else
+                                        "摘要未完成，保留待整理内容，稍后重试。")
+            return False
+        finally:
+            with self.lock:
+                self.jobs.pop("memory",None)
+
+    def memory_worker(self):
+        while True:
+            self.memory_due.wait(30)
+            self.memory_due.clear()
+            try:
+                if self.compact():
+                    with self.lock:
+                        if len(self.s["pending"])>=6: self.memory_due.set()
+            except Exception:
+                # Storage failures already pause the service. Do not spin.
+                with self.lock: self.memory_notice="整理记忆暂停，请检查存储。"
+
+    def run(self,c,admin,scheduled=False,*,emit=None):
         chat=c["op"]=="chat"
         with self.lock:
             t=self.touch();s=self.s;p=s["settings"]
@@ -391,35 +476,58 @@ class Service:
                 if not text or len(text)>4000 or not re.fullmatch("[a-zA-Z0-9_-]{8,64}",nonce):
                     raise Fault("每条消息限 1 到 4000 字，需带唯一标识。")
                 if nonce in s["nonces"]: return self.view(False)
+                if session_policy.asks_to_stop(text):
+                    revoke(s)
+                    if screen.running(s): screen.finish(s,t,"已按你的消息停止操控。")
+                    self.persist(notify=True)
             if scheduled and (not p["auto"] or not s["next"] or s["next"]>t): return
-            if self.busy: raise Fault("伙伴正在处理上一件事，请稍后再试。",409)
+            if chat and self.busy: raise Fault("上一条消息正在回复中。",409)
             if p["paused"]: raise Fault("管理员已暂停运行。",409)
             if not self.api.ready: raise Fault("请先在服务器设置模型、密钥和单价。",503)
             version=self.version
-            if chat: choices=["chat"]
+            if chat:
+                choices=["chat"]
+                lane="chat"
             else:
-                choices=options(s,t,self.rng,self.api.search_ready)
+                choices=options(s,t,self.rng,self.api.search_ready,memory_managed=self.memory_managed,
+                                writing_paused=bool(curiosity.pause(s,t)))
                 if not p["auto"]: choices=[k for k in choices if k not in ("phone","contact")] or ["rest"]
                 if screen.running(s): choices=[k for k in choices if k!="phone"] or ["rest"]
+                if self.busy: choices=[k for k in choices if k not in ("phone","contact")] or ["rest"]
+                def lane_for(kind): return {"read":"study","web":"study","compress":"memory"}.get(kind,"activity")
+                choices=[kind for kind in choices if lane_for(kind) not in self.jobs]
+                if not choices:
+                    if scheduled: return
+                    raise Fault("同类任务已在运行。",409)
+                lane=lane_for(choices[0])
                 schedule(s,t,self.rng)
             self.persist()
             snap=copy.deepcopy(s)
-            self.busy="正在回复" if chat else "正在整理想法"
+            active=list(self.jobs.values())
+            if chat:
+                self.busy="正在回复"
+                self.chat_epoch+=1
+            else: self.jobs[lane]=NAMES[choices[0]]
+            epoch=self.chat_epoch
+        def visible(chunk):
+            with self.lock: self.guard(version)
+            emit(chunk)
         def ask(msg,cap=900):
-            return self.charge(version,self.api.quote(msg,cap),lambda:self.api.ask(msg,cap),not chat)
-        detail={};kind=choices[0]
+            kwargs={"emit":visible} if emit and getattr(self.api,"streaming",False) else {}
+            return self.charge(version,self.api.quote(msg,cap),lambda:self.api.ask(msg,cap,**kwargs),not chat)
+        detail={};kind=choices[0];released=False
         try:
             if chat:
-                result=ask(chat_prompt(snap,text,t),1600)
+                fast=bool(emit) or self.memory_managed
+                result=ask(chat_prompt(snap,text,t,fast=fast,active=active),1600)
             else:
                 left=p["dailyCalls"]-snap["usage"]["todayCalls"]
-                with self.lock:
-                    self.guard(version);self.busy=NAMES[kind]
+                with self.lock: self.guard(version)
                 if kind=="rest": result={}
                 elif kind=="web":
                     if left<1: raise Fault("今日剩余自主额度不足以完成搜索。",429)
                     recent=[x["query"] for x in snap["activities"] if x.get("query")][:6]
-                    q=clean(self.api.public_query(p["interests"],recent),90)
+                    q=clean(self.api.public_query(curiosity.search_pool(snap,t),recent),90)
                     if len(q)<2 or not re.fullmatch(r"[\w\s·，。？、()（）+#-]+",q):
                         raise Fault("检索词无效，本轮跳过。")
                     price=self.api.search_cost
@@ -439,22 +547,37 @@ class Service:
                 else: result=ask(prompt(snap,kind,t,self.rng))
             with self.lock:
                 self.guard(version);finish=self.touch()
-                if kind in ("contact","phone") and quiet(p,finish): kind="rest"
+                if kind in ("contact","phone") and (quiet(p,finish) or epoch!=self.chat_epoch or self.busy
+                        or (kind=="phone" and not can_request(s))):
+                    kind,result="rest",{}
+                if kind=="compress" and snap["pending"][:6]!=s["pending"][:6]:
+                    raise Fault("待整理的对话已变化。",409)
+                if kind=="goal" and snap["thoughts"][-1:]!=s["thoughts"][-1:]:
+                    kind,result="rest",{}
+                if kind in ("phone","contact") and curiosity.repeated_contact(s,kind,result,finish):
+                    s["last"][kind]=finish
+                    kind,result="rest",{}
                 if skip_writing(s,kind,result):
                     # The call was already charged. Cool down without feeding this draft back in.
                     s["last"][kind]=finish
+                    curiosity.cool(s,finish,kind)
                     kind,result="rest",{}
                 if chat:
-                    chat_result(s,text,result,finish,nonce)
+                    chat_result(s,text,result,finish,nonce,deferred=fast or "memory" in self.jobs)
                 elif kind=="rest":
                     apply_event(s,"rest",finish);s["activity"]="安静休息"
-                else: save_result(s,kind,result,finish,detail)
+                else:
+                    save_result(s,kind,result,finish,detail)
+                    if kind in curiosity.CREATIVE or kind in ("read","web"): s.pop("writingPause",None)
                 if not chat:
                     s["errors"]=0;schedule(s,finish,self.rng)
                 self.commit_result(kind,result,finish)
+                if chat:
+                    self.busy=None
+                    if self.memory_managed and len(s["pending"])>=6: self.memory_due.set()
+                else: self.jobs.pop(lane,None)
+                released=True
                 response=self.view(admin)
-                response["activity"]=s["activity"]
-                if admin: response["busy"]=False
                 return response
         except Exception as err:
             with self.lock:
@@ -470,11 +593,14 @@ class Service:
                     self.persist(notify=True)
             raise
         finally:
-            with self.lock: self.busy=None
+            with self.lock:
+                if not released:
+                    if chat: self.busy=None
+                    else: self.jobs.pop(lane,None)
 
     def tick(self):
         with self.lock:
             self.touch()
-            if self.busy or not self.s["next"] or self.s["next"]>self.clock() or not self.api.ready:
+            if not self.s["next"] or self.s["next"]>self.clock() or not self.api.ready:
                 return
         return self.run({"op":"wake"},True,True)

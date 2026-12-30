@@ -18,7 +18,7 @@ const cloud={
   {id:'d1',at,title:'私人标题',shared:false,asked:false,text:'不可展示的私人正文'},
   {id:'d2',at:at-86400000,title:'阳光落在窗台上',shared:true,text:'今天读到了几行小诗，觉得光落在树叶上的样子，也可以是一首诗。'}
  ],
- requests:[],screen:null
+ requests:[],screen:null,features:{phoneScope:true,audio:false,streamChat:true}
 };
 async function run(browser){
  const page=await browser.newPage({viewport:{width:393,height:825},isMobile:true,hasTouch:true,deviceScaleFactor:1});
@@ -89,10 +89,17 @@ async function run(browser){
  await $('#cloudPrompt').fill('可以详细说说吗？');await click('#cloudSend');const first=await check('chat');
  assert.match(first.nonce,/^[a-z0-9-]{8,64}$/);assert.equal(first.text,'可以详细说说吗？');
  assert(!JSON.stringify(first).includes(token));
+ await show({type:'delta',nonce:'wrong',text:'不应出现'});
+ await show({type:'delta',nonce:first.nonce,text:'看这里 👋 <img src=x>'});
+ await page.waitForFunction(()=>document.querySelector('.live-reply'));
+ assert.equal(await $('.live-reply').textContent(),'看这里 👋 <img src=x>');
+ assert.equal(await $('.live-reply img').count(),0);
+ await response('refresh',cloud);
+ assert.equal(await $('.live-reply').textContent(),'看这里 👋 <img src=x>');
  await response('chat',null,{ok:false,error:'模拟断网'});
  await click('#cloudPending button:first-child');assert.deepEqual(await check('chat'),first);
  cloud.messages.push({id:'u2',role:'user',text:first.text,at},{id:'a2',role:'assistant',text:'<img onerror="throw 1">**倒影**，我可以找些参考图吗？',at,requestId:'s1'});
- const task={id:'s1',kind:'screen_task',target:'相册',reason:'想看看上次一起拍的照片。',at,expires,status:'pending',messageId:'a2'};
+ const task={id:'s1',kind:'screen_task',mode:'task',target:'相册',reason:'找出上次一起拍的照片。',at,expires,status:'pending',messageId:'a2'};
  cloud.requests=[task];
  await response('chat',cloud,{screenConnected:false});
  assert.equal(await $('#cloud img').count(),0);assert.equal(await $('#cloudPending').innerText(),'');
@@ -100,8 +107,16 @@ async function run(browser){
  assert.equal(await $('.approval').count(),1);
  assert((await $(inline).innerText()).includes(task.reason));
  assert((await $(inline).innerText()).includes('屏幕截图'));
+ assert((await $(inline).innerText()).includes('指定任务申请'));
+ assert(await $('.cloud-grant').isDisabled());
  await click('.access-link');assert.deepEqual(await cmd(),{op:'accessibility'});
  await response('device');assert(await $('.access-link').isHidden());
+ await response('refresh',{...cloud,features:null});assert(await $('.cloud-grant').isDisabled());
+ const demo={...cloud,messages:cloud.messages.map(m=>m.id==='a2'?{...m,text:'可以让我找一段贝斯演奏视频吗？'}:m),
+  requests:[{...task,mode:'explore',target:'哔哩哔哩',reason:'我想找一段贝斯翻弹，听听拨弦和指弹有什么区别。'}]};
+ await response('refresh',demo);
+ assert((await $('.approval').innerText()).includes('自由探索申请'));await shot('explore');
+ await response('refresh',cloud);assert.equal(await $('.cloud-grant').innerText(),'选择范围');
  await shot('approval');await noOverflow();
  await click('.cloud-grant');assert(await $('#question').isHidden());
  assert.deepEqual(await cmd(),{op:'cloud',action:'decision',id:'s1',decision:'approve'});
@@ -113,6 +128,10 @@ async function run(browser){
  await shot('running');
  // The emergency control is independent of in-flight commands and silent updates.
  await click('#cloudRefresh');await check('sync');await response('refresh',cloud);
+ await $('#cloudPrompt').fill('先继续聊天');await click('#cloudSend');const overlap=await check('chat');
+ await show({type:'delta',nonce:overlap.nonce,text:'当然可以，手机任务还在进行中。'});
+ await page.waitForFunction(()=>document.querySelector('.live-reply'));
+ await response('chat',cloud);
  assert(await $('#cloudRefresh').isDisabled());await click('#screenStop');
  assert.deepEqual(await cmd(),{op:'cloud',action:'screen_stop',sessionId:'session'});
  cloud.screen.status=task.status='done';task.result='看到了那天下午的倒影。';
@@ -149,7 +168,11 @@ async function run(browser){
  assert.equal(await $('[data-request-id=s3] .request-state').innerText(),'已撤销');
  assert.equal(await $('.cloud-tools button').count(),0);
 
+ cloud.activities.unshift({id:'clip',at,kind:'phone',mode:'task',outcome:'completed',audioClips:1,observations:1,
+  title:'手机操控结果',text:'进度从 00:03 走到 00:08，看到了舞台上的演奏。',playbackEvidence:'advancing'});
+ await response('refresh',cloud);
  await click('#cloudActivityTab');await shot('activity');assert.equal(await $('#cloudRead').getAttribute('value'),'37');
+ assert((await $('#cloudTimeline .evidence').innerText()).includes('1 段声音'));
  assert((await $('#cloudTimeline').innerText()).includes(cloud.activities[0].text));
  await click('#cloudBook');assert(await $('#question').isVisible());await click('#no');await click('#cloudBook');await click('#yes');await check('book');
  await response('book',cloud,{ok:false,error:'已取消'});await click('#cloudRemove');await click('#yes');await check('remove_book');
@@ -166,6 +189,8 @@ async function run(browser){
  assert.equal(await $('#screenAccess').innerText(),'未连接');
  for(const op of ['accessibility','notifications','battery']){await click('#'+op);assert.deepEqual(await cmd(),{op})}
  await response('device');assert.equal(await $('#screenAccess').innerText(),'已连接');
+ await click('#clearSkills');await click('#yes');await check('clear_skills');await response('clear_skills');
+ assert((await $('#mediaState').innerText()).includes('应用声音未开启'));
  await shot('settings');await noOverflow();
  await click('#cloudNotify');assert.equal((await check('notify')).enabled,true);
  await response('notify',null,{enabled:true});assert(await $('#cloudNotify').isChecked());
