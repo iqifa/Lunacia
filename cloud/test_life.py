@@ -610,6 +610,81 @@ class ThoughtTests(unittest.TestCase):
     api=Fixture.api
     run_kind=Fixture.run_kind
 
+    def test_screen_history_does_not_seed_autonomous_writing(self):
+        self.api("settings",patch={"phone":True})
+        sid=self.api("screen_start","device",goal="找一条视频")["sessionId"]
+        self.fake.next=dict(decision="done",summary="已到达天文观测搜索页",thought="停在旧窗口")
+        self.api("screen_step","device",sessionId=sid)
+        self.assertNotIn("本轮没有手机截图",self.fake.calls[-1])
+        s=self.svc.s
+        self.assertTrue(any("天文观测" in m["text"] for m in s["memories"]))
+        old=mind.row("上次的笔记","目前还在旧页面",self.clock,kind="associate")
+        s["activities"].insert(0,old)
+        mind.remember(s,"self","我在等旧页面更新",self.clock,source=[old["id"]])
+        s["workingThoughts"].insert(0,dict(kind="create",at=self.clock,thought="重复描述旧页面"))
+        self.svc.store.save(s)
+        self.svc=service.Service(self.store,self.fake,lambda:self.clock,random.Random(99))
+        self.clock+=HOUR
+        for kind in ("create","associate","goal","create"):
+            self.fake.next=dict(title="暂时没有新想法",skip=True,thought="无变化")
+            out=self.run_kind(kind)
+            msg=self.fake.calls[-1]
+            self.assertIn("本轮没有手机截图",msg)
+            for phrase in ("天文观测","停在旧窗口","旧页面","无变化"):
+                self.assertNotIn(phrase,msg)
+            self.assertEqual(len(out["activities"]),2)
+            self.assertEqual(out["activity"],"安静休息")
+            self.assertIsNone(self.fake.model_calls[-1][2])
+            self.clock+=HOUR
+        self.assertEqual(len(self.fake.model_calls),5)
+        self.assertEqual(out["usage"]["todayCalls"],4)
+        self.api("chat","device",text="之前搜索过什么？",nonce="old-search")
+        msg=self.fake.calls[-1]
+        for phrase in ("历史手机操作结果","天文观测","2026-06-04 10:00","本轮没有手机截图"):
+            self.assertIn(phrase,msg)
+        self.assertNotIn("停在旧窗口",msg)
+
+    def test_isolate_material_and_stale_thoughts(self):
+        s=self.svc.s
+        s["workingThoughts"]=[dict(kind="chat",thought="近期灵感",at=self.clock),
+                              dict(kind="screen_step",thought="旧屏幕",at=self.clock),
+                              dict(kind="chat",thought="过时想法",at=self.clock-DAY)]
+        for kind in ("compress","read","web","create","contact","journal","phone"):
+            msg=notebook.prompt(s,kind,self.clock,random.Random(2),{"内容":"独立材料"})
+            self.assertNotIn("旧屏幕",msg)
+            self.assertNotIn("过时想法",msg)
+            if kind in ("read","web","compress"): self.assertNotIn("近期灵感",msg)
+            else: self.assertIn("近期灵感",msg)
+
+    def test_unobserved_screen_preambles_are_not_activities(self):
+        for kind,text in (("create","今天下午，我这边还是安静地停在“天文观测”的搜索页上。"),
+                          ("goal","过了一会儿，我这边还一直停在搜索列表页上。"),
+                          ("associate","刚过整点，页面还停在“天文观测”的搜索结果列表上。"),
+                          ("create","刚才搜了视频，目前还停在结果列表页。")):
+            self.fake.next=dict(text=text,self="等在原地",question="下一步呢？")
+            self.run_kind(kind)
+        for key in ("activities","memories","thoughts"):
+            self.assertFalse(self.svc.s[key])
+        self.fake.next=dict(text="上次在搜索结果里看到的星图，让我想起了另一片夜空。")
+        self.assertEqual(len(self.run_kind("associate")["activities"]),1)
+
+    def test_repeated_draft_is_rest_and_preserves_goal(self):
+        original="从搜索结果中挑三条不同的演奏，比较右手发力方式和录音效果。"
+        self.fake.next=dict(text=original,title="初稿",question="写一段练习")
+        one=self.run_kind("create")
+        self.clock+=HOUR
+        self.fake.next=dict(text="今天，"+original,title="换一个标题",question="又一条",thought="无新内容",self="重复的偏好")
+        two=self.run_kind("goal")
+        self.assertEqual(two["activity"],"安静休息")
+        for key in ("activities","thoughts","memories","workingThoughts"):
+            self.assertEqual(two[key],one[key])
+        self.assertEqual(self.svc.s["last"]["goal"],self.clock)
+        self.assertEqual(two["usage"]["todayCalls"],2)
+        self.fake.next=dict(text="先跟节拍器弹四个空弦音，再把重音移到第二拍。",question="写一段练习")
+        three=self.run_kind("goal")
+        self.assertEqual(len(three["activities"]),2)
+        self.assertFalse(three["thoughts"])
+
     def test_single_reaction_and_call(self):
         for i in range(6):
             impact=dict(drive_delta={"knowledge":25 if i==5 else 0},affect_delta={"joy":.35 if i==5 else 0})

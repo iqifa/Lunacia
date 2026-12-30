@@ -4,7 +4,7 @@ from collections import deque
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from mind import *
-from notebook import chat_prompt, chat_result, name, prompt, save_result, reject_prompt, reject_result
+from notebook import chat_prompt, chat_result, name, prompt, save_result, reject_prompt, reject_result, skip_writing
 from gateway import encode
 import screen, thoughtlog
 
@@ -440,6 +440,10 @@ class Service:
             with self.lock:
                 self.guard(version);finish=self.touch()
                 if kind in ("contact","phone") and quiet(p,finish): kind="rest"
+                if skip_writing(s,kind,result):
+                    # The call was already charged. Cool down without feeding this draft back in.
+                    s["last"][kind]=finish
+                    kind,result="rest",{}
                 if chat:
                     chat_result(s,text,result,finish,nonce)
                 elif kind=="rest":

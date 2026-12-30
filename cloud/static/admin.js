@@ -497,6 +497,7 @@
     return r.title||r.target||groups[type];
   }
   function tag(type,r) {
+    if (type==='activities') return r.kind==='phone'?'手机操作结果':state.eventNames[r.kind]||'未分类';
     if (type==='thoughtLog') return state.eventNames[r.kind]||r.kind;
     if (type==='diary') return r.shared?'已分享':'私人';
     if (type==='memories') return categories[r.category]||'记忆';
@@ -537,6 +538,12 @@
     const meta=add(body,'div','strap');
     badge(meta,tag(type,r),'violet');
     add(meta,'small','',at(r.at,true));
+    if (type==='activities') {
+      if (['associate','create','goal'].includes(r.kind))
+        add(body,'p','muted','这是云端生成的文字。本轮没有读取手机屏幕或操作手机。');
+      if (r.kind==='phone') add(body,'p','muted','这是当时的操作记录，当前手机画面可能已经改变。');
+      if (r.kind==='web'&&r.query) add(body,'p','muted','本次搜索词 · '+r.query);
+    }
     if (type==='memories') add(meta,'small','','重要度 '+r.importance);
     if (type==='requests') {
       if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
