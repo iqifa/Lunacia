@@ -23,8 +23,8 @@
   };
   const names = {curiosity:'好奇', knowledge:'求知', social:'社交', creation:'创作', achievement:'成就',
     beauty:'审美', reflection:'自省', bond:'关系', autonomy:'自主', rest:'休息'};
-  const groups = {activities:'行动记录', memories:'长期记忆', thoughts:'思绪', diary:'私人日记', dreams:'梦境',
-    traits:'人格演变', messages:'对话消息', requests:'手机申请'};
+  const groups = {activities:'行动记录', memories:'长期记忆', thoughts:'未完成的愿望', thoughtLog:'今日思考日志',
+    diary:'私人日记', dreams:'梦境', traits:'人格演变', messages:'对话消息', requests:'手机申请'};
   const categories = {user:'用户', self:'自我', world:'世界', shared:'共同经历', episode:'事件'};
   const states = {pending:'待审批', approved:'已批准', denied:'已拒绝', rejected:'已拒绝', expired:'已过期',
     done:'已完成', executed:'已执行', revoked:'已撤销', failed:'失败', consumed:'已使用'};
@@ -283,6 +283,16 @@
     meter(bill,'今日自主调用',u.todayCalls,p.dailyCalls,'teal');
     meter(bill,'今日主动消息',u.todayMessages,p.dailyMessages,'gold');
     add(budget,'small','','含 API 估算 '+currency(u.cost)+' 和固定开销 '+currency(p.baseCost)+'，实际费用以服务商账单为准。');
+    const thoughts=card(page,'近期思路','今日思考日志',()=>go('records','thoughtLog'));
+    add(thoughts,'p','muted','最多保留最近 3 条简短思路供后续对话和行动参考。仅管理员可见。');
+    if (!state.workingThoughts?.length) empty(thoughts,'暂无近期思路');
+    for (const item of state.workingThoughts||[]) {
+      const entry=add(thoughts,'div','sim-log');
+      const meta=add(entry,'div','strap');
+      badge(meta,state.eventNames[item.kind]||item.kind,'violet');
+      add(meta,'small','',at(item.at));
+      add(entry,'p','',item.thought);
+    }
     const recent=card(page,'最近行动','全部记录',()=>go('records','activities'));
     const list=state.activities||[];
     if (!list.length) empty(recent,'暂无行动记录');
@@ -349,7 +359,7 @@
   function forecast(parent) {
     if(!state.targets||!state.effects||!state.half)return;
     const section=card(parent,'动机推演');
-    add(section,'p','muted','选一项活动，看看静置一段时间再完成它会发生什么。只做本地计算，不调用模型，也不改变真实动机。');
+    add(section,'p','muted','这里用默认值推演静置和活动的影响。实际运行时，模型可以为每项动机指定增减幅度，单次最多 25 点。');
     const inputs=add(section,'div','sim-controls');
     const eventBox=add(inputs,'label','','活动');
     const event=add(eventBox,'select');
@@ -375,13 +385,14 @@
       }
     }
     hours.oninput=event.onchange=refresh;refresh();
-    add(section,'small','','从左到右为当前值、静置后的值、活动增减和结果。模型标记新鲜感时，好奇心另加 4 点。所有动机限制在 0 至 100。');
+    add(section,'small','','从左到右为当前值、静置后的值、活动增减和结果。推演只在本地计算，所有动机限制在 0 至 100。');
     if(state.driveLog && state.driveLog.length){
       const hist=card(parent,'最近的实际变化');
       for(const record of state.driveLog.slice(0,6)){
         const line=add(hist,'div','sim-log');
         add(line,'b','',record.label+' · '+at(record.at));
-        add(line,'div','muted',Object.entries(record.changes).map(([k,v])=>names[k]+' '+v[0]+' → '+v[1]).join('　')||'数值已到边界');
+        add(line,'div','muted',Object.entries(record.changes).map(([k,v])=>names[k]+' '+v[0]+' → '+v[1]).join('　')||'动机值未变化');
+        if (record.reason) add(line,'p','','变化原因 · '+record.reason);
       }
     }
   }
@@ -453,11 +464,11 @@
     });
     const {form,finish}=editor();
     const auth=card(form,'行动权限');
-    toggle(auth,'remember','整理对话记忆','允许从对话中提取长期记忆。');
+    toggle(auth,'remember','整理长期记忆','允许从对话、自主活动和看屏经历中提取长期记忆。');
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
-    toggle(auth,'phone','申请手机操作','仅允许申请打开应用、进入闹钟界面或搜索。每次操作必须在手机上单独批准。');
+    toggle(auth,'phone','申请手机操作','批准后，云端模型可查看截图并操作手机。通过通讯软件发送消息或付款前需再次确认。');
     finish();
     const grid=add(page,'div','grid');
     const book=add(grid,'section','card controls');
@@ -468,23 +479,25 @@
     } else add(book,'p','','暂无书籍，可从手机端导入。');
     const wipe=add(grid,'section','card controls warn-card');
     add(wipe,'h2','','清除全部个人数据');
-    add(wipe,'p','','删除全部云端记录、书籍和个人设置。此操作无法撤销。');
+    add(wipe,'p','','删除全部云端记录（含每日思考日志）、书籍和个人设置。此操作无法撤销。');
     button(wipe,'btn danger','清除全部数据',()=>leaving(()=>{
       const confirm=openModal('确认清除全部数据？','永久清除',()=>{
         if (input.value!=='RESET') return;
         close();post({op:'reset',confirm:'RESET'},'个人数据已清除');
       },true);
       confirm.disabled=true;
-      add(body,'p','','所有云端个人记录、书籍和设置都会被清除，无法恢复。本期用量将保留至计费周期结束。');
+      add(body,'p','','所有云端个人记录、思考日志、书籍和设置都会被清除，无法恢复。本期用量将保留至计费周期结束。');
       const input=add(add(body,'label','','输入 RESET 以确认'),'input');
       input.autocomplete='off'; input.oninput=()=>{confirm.disabled=input.value!=='RESET'};
     }));
   }
   function recordTitle(type,r) {
     if (type==='messages') return r.role==='user'?'用户消息':r.proactive?'主动消息':'模型回复';
+    if (type==='thoughtLog') return r.summary||'思考记录';
     return r.title||r.target||groups[type];
   }
   function tag(type,r) {
+    if (type==='thoughtLog') return state.eventNames[r.kind]||r.kind;
     if (type==='diary') return r.shared?'已分享':'私人';
     if (type==='memories') return categories[r.category]||'记忆';
     if (type==='requests') return states[r.status]||'手机申请';
@@ -496,14 +509,29 @@
     badge(article,tag(type,r),'violet');
     const info=add(article,'span','info');
     add(info,'strong','',recordTitle(type,r));
-    add(info,'p','',(r.text||r.reason||'').slice(0,260));
+    add(info,'p','',(r.thought||r.text||r.reason||'').slice(0,260));
     add(article,'time','',at(r.at));
     article.append(icon('right'));
   }
   function details(type,r) {
+    if (type==='thoughtLog') {
+      openModal('思考记录');
+      const meta=add(body,'div','strap');
+      badge(meta,tag(type,r),'violet');
+      add(meta,'small','',r.time ? r.time.replace('T',' ').slice(0,19)+'（服务器时间）' : at(r.at,true));
+      if (r.summary) add(body,'p','muted','摘要 · '+r.summary);
+      add(body,'p','detail',r.thought);
+      const labels={...names,joy:'愉悦',energy:'精力'};
+      for (const [label,delta] of [['动机',r.drive_delta],['情绪',r.affect_delta]]) {
+        const changes=Object.entries(delta||{}).map(([k,v])=>labels[k]+' '+(v>0?'+':'')+v);
+        if (changes.length) add(body,'p','',label+' · '+changes.join('　'));
+      }
+      if (r.drive_reason) add(body,'p','','变化原因 · '+r.drive_reason);
+      return;
+    }
     const title=recordTitle(type,r);
     openModal(title,'删除记录',()=>{
-      const notice=type==='requests'?'删除后，尚未执行的申请会失效。':'所选记录和直接关联的记忆、思绪及人格变化将永久删除，此操作无法撤销。';
+      const notice=type==='requests'?'删除后，尚未执行的申请会失效。':'所选记录和直接关联的记忆、愿望及人格变化将永久删除，此操作无法撤销。';
       ask('删除这条记录？',notice,'确认删除',()=>post({op:'delete',group:type,id:r.id},'记录已删除'),true);
     },true);
     const meta=add(body,'div','strap');
@@ -514,6 +542,7 @@
       if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
       if (r.target) add(body,'p','','目标 · '+r.target);
       if (r.reason && r.text!==r.reason) add(body,'p','','理由 · '+r.reason);
+      if (r.rejectReason) add(body,'p','','拒绝理由 · '+r.rejectReason);
       if (r.result) add(body,'p','detail','执行结果：\n'+r.result);
       add(body,'p','notice','审批仅可在手机上完成。删除可使未执行的申请失效。');
     }
@@ -550,12 +579,13 @@
     const size=12;
     function list() {
       const query=filter.trim().toLocaleLowerCase();
-      const found=(state[group]||[]).filter(r=>!query||[recordTitle(group,r),r.text,r.target,r.reason,tag(group,r)]
+      const found=(state[group]||[]).filter(r=>!query||[recordTitle(group,r),r.text,r.target,r.reason,r.rejectReason,r.thought,r.drive_reason,tag(group,r)]
         .some(value=>String(value||'').toLocaleLowerCase().includes(query)));
       if (group==='messages') found.reverse();
       const pages=Math.ceil(found.length/size);
       index=Math.max(0,Math.min(index,pages-1));
       results.replaceChildren();
+      if (group==='thoughtLog') add(results,'small','caption','按服务器日期 '+state.usage.day+' 展示最近 30 条思考日志。点击记录可查看详情。');
       if (!found.length) empty(results,query?'没有匹配的记录':'还没有'+groups[group]);
       else for (const r of found.slice(index*size,(index+1)*size)) row(results,group,r);
       if (pages>1) {

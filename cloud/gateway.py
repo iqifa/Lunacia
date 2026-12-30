@@ -1,7 +1,35 @@
 """Strict outbound adapters. Only the operator chooses the model origin."""
-import http.client, html, json, os, re, math
+import base64, http.client, html, json, os, re, math
 from urllib.parse import urlsplit, urlencode, parse_qs, quote as urlquote
 from mind import Fault, clean
+
+MAX_IMAGE_BYTES=4*1024*1024
+IMAGE_TYPES=("image/jpeg","image/png","image/webp")
+
+def normalize_images(images):
+    if images is None: return []
+    if isinstance(images,(dict,str)): images=[images]
+    if not isinstance(images,(list,tuple)) or len(images)>2:
+        raise Fault("每次最多可附两张图片。")
+    parts=[]
+    for image in images:
+        if isinstance(image,str) and image.startswith("data:"):
+            header,_,data=image.partition(";base64,")
+            mime=header[5:]
+        elif isinstance(image,dict):
+            mime,data=image.get("mime"),image.get("data")
+        else:
+            raise Fault("图片格式无效。")
+        if mime not in IMAGE_TYPES: raise Fault("仅支持 JPEG、PNG 或 WebP 图片。")
+        if not isinstance(data,str) or not data: raise Fault("图片数据为空或格式错误。")
+        if len(data)>4*((MAX_IMAGE_BYTES+2)//3): raise Fault("单张图片不能超过 4 MB。",413)
+        try:
+            size=len(base64.b64decode(data,validate=True))
+        except ValueError:
+            raise Fault("图片的 Base64 编码无效。") from None
+        if size>MAX_IMAGE_BYTES: raise Fault("单张图片不能超过 4 MB。",413)
+        parts.append((mime,data))
+    return parts
 
 def encode(x):
     return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf8")
@@ -56,15 +84,29 @@ class Gateway:
         self.search_ready=True
         if not self.tavily_ready: self.search_cost=0.0
 
-    def quote(self,prompt,cap):
+    def _estimate(self,prompt,cap,count):
         # Deliberately conservative pre-authorisation for unknown tokenisers.
-        return ((len(prompt.encode("utf8"))+160)*self.input + cap*self.output)/1e6
+        tokens=len(prompt.encode("utf8"))+160+1500*count
+        return (tokens*self.input + max(cap,4096)*self.output)/1e6
 
-    def ask(self,prompt,cap):
+    def quote(self,prompt,cap,images=None):
+        return self._estimate(prompt,cap,len(normalize_images(images)))
+
+    def ask(self,prompt,cap,images=None):
         if not self.ready: raise Fault("请先在服务端设置模型、密钥和单价。",503)
         limit=max(cap,4096)
-        body={"model":self.model,"messages":[{"role":"user","content":prompt}],"stream":False}
+        parts=normalize_images(images)
         claude=self.protocol=="anthropic"
+        content=prompt
+        if parts:
+            text={"type":"text","text":prompt}
+            if claude:
+                content=[{"type":"image","source":{"type":"base64","media_type":mime,"data":data}}
+                         for mime,data in parts]+[text]
+            else:
+                content=[text]+[{"type":"image_url","image_url":{"url":f"data:{mime};base64,{data}"}}
+                                for mime,data in parts]
+        body={"model":self.model,"messages":[{"role":"user","content":content}],"stream":False}
         if claude:
             hdr={"x-api-key":self.key,"anthropic-version":"2023-06-01"}
             body["max_tokens"]=limit
@@ -92,7 +134,7 @@ class Gateway:
             usage=response.get("usage") or {}
             used_in=usage.get("input_tokens" if claude else "prompt_tokens")
             used_out=usage.get("output_tokens" if claude else "completion_tokens")
-            cost=self.quote(prompt,cap)
+            cost=self._estimate(prompt,cap,len(parts))
             if all(type(x)==int and 0<=x<10**8 for x in (used_in,used_out)) and used_in+used_out>0:
                 cost=(used_in*self.input+used_out*self.output)/1e6
             try:
@@ -104,6 +146,12 @@ class Gateway:
             raise
         except (IndexError,KeyError,TypeError,AttributeError,ValueError):
             raise Fault("没有收到有效文字。请确认模型支持文字输出或关闭超长推理。",502) from None
+
+    def public_query(self,interests,recent):
+        # Rotate only operator-provided public topics. No extra model call or private context.
+        topics=[clean(x,75) for x in re.split(r"[,，、；;。\n]+",interests) if len(x.strip())>=2]
+        queries=[topic+angle for angle in (""," 最新进展"," 入门"," 案例") for topic in topics]
+        return next((q for q in queries if q not in recent),queries[0] if queries else "")
 
     def search(self,q):
         if self.gemini_search:

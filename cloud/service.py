@@ -1,13 +1,16 @@
 """One owner, one companion. Every decision is re-checked by the owner policy."""
 import json, re, time, sqlite3, secrets, threading, copy, random
+from collections import deque
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from mind import *
-from notebook import profile, chat_prompt, chat_result, name, prompt, save_result, dump
+from notebook import chat_prompt, chat_result, name, prompt, save_result, reject_prompt, reject_result
 from gateway import encode
+import screen, thoughtlog
 
 class Store:
     def __init__(self,path,key):
+        self.path=Path(path).resolve()
         self.db=sqlite3.connect(str(path),check_same_thread=False)
         self.cipher=AESGCM(key)
         self.lock=threading.Lock()
@@ -32,7 +35,7 @@ class Store:
     def close(self):
         self.db.close()
 
-DEVICE={"sync","chat","share","decision","book","remove_book"}
+DEVICE={"sync","chat","share","decision","book","remove_book","screen_start","screen_step","screen_stop"}
 ADMIN={"admin","settings","drives","wake","pause","delete","remember","reset","remove_book"}
 
 class Service:
@@ -40,12 +43,53 @@ class Service:
         self.store=store;self.api=api;self.clock=clock;self.rng=rng or random.SystemRandom()
         self.lock=threading.RLock()
         self.busy=None;self.version=0
+        self.log_dir=store.path.parent/"logs"
+        self.events=deque(maxlen=100)
+        self.condition=threading.Condition()
+        self.seq=time.time_ns()//1000
         self.s=store.read("life") or initial(clock())
+        self.s.setdefault("workingThoughts",[])
+        self.s.setdefault("screen",None)
+        for record in self.s.get("driveLog",[]): record.setdefault("reason","")
+        self.published=self.markers()
         self.touch()
         if self.s["settings"]["auto"] and not self.s["next"]: schedule(self.s,clock(),self.rng)
         store.save(self.s)
 
-    def persist(self,book=False):
+    def events_since(self,since,timeout=0):
+        with self.condition:
+            self.condition.wait_for(lambda: self.events and self.events[-1]["seq"]>since,timeout)
+            return [event.copy() for event in self.events if event["seq"]>since]
+
+    def markers(self):
+        s=self.s
+        current=s.get("screen")
+        return ({m["id"] for m in s["messages"]},
+                {r["id"]:r["status"] for r in s["requests"]},
+                (current["sessionId"],current["status"],current["round"]) if current else None)
+
+    def publish(self):
+        # Send invalidations only. Clients fetch content through their own role's view.
+        previous_messages,previous,old_screen=self.published
+        messages,requests,current=self.published=self.markers()
+        changes=[dict(type="state")]
+        if messages-previous_messages:
+            for msg in self.s["messages"]:
+                if msg["id"] not in previous_messages:
+                    changes.append(dict(type="message",id=msg["id"],role=msg["role"]))
+        for rid,status in requests.items():
+            if previous.get(rid)!=status: changes.append(dict(type="request",id=rid,status=status))
+        for rid in previous.keys()-requests.keys():
+            changes.append(dict(type="request",id=rid,status="deleted"))
+        if current and current!=old_screen:
+            changes.append(dict(type="screen",sessionId=current[0],status=current[1],round=current[2]))
+        with self.condition:
+            for event in changes:
+                self.seq+=1
+                self.events.append(dict(event,seq=self.seq,at=self.clock()))
+            self.condition.notify_all()
+
+    def persist(self,book=False,notify=False):
         try:
             self.store.save(self.s,book)
         except Exception:
@@ -57,10 +101,22 @@ class Service:
                 self.s["next"]=0
                 revoke(self.s)
             raise Fault("写入失败，服务已在内存中急停。请检查存储，修复后重新确认设置。",503) from None
+        if notify: self.publish()
+
+    def commit_result(self,kind,result,t):
+        entry=thoughtlog.prepare(self.s,kind,result,t)
+        self.persist(notify=True)
+        if entry:
+            try: thoughtlog.append(self.log_dir,entry)
+            except OSError:
+                # Retrying a committed turn could duplicate a message or a phone action.
+                self.log_error="思考日志写入失败，请检查数据目录权限和磁盘空间。"
 
     def touch(self):
         t=self.clock()
-        rollover(self.s,t);decay(self.s,t);alive_requests(self.s,t)
+        rollover(self.s,t);decay(self.s,t)
+        ended=screen.expire(self.s,t)
+        if alive_requests(self.s,t) or ended: self.persist(notify=True)
         return t
 
     def view(self,admin,notice=""):
@@ -71,6 +127,7 @@ class Service:
                  quiet=quiet(p,self.clock()) or p["paused"],
                  book={"name":b["name"],"progress":b["progress"]} if b else None,
                  messages=s["messages"][-30:],requests=s["requests"],activities=s["activities"][:18],
+                 screen=s.get("screen"),seq=self.seq,
                  diary=[dict(id=r["id"],at=r["at"],shared=r["shared"],asked=r["asked"],
                     title=r["title"] if r["shared"] else "私人日记",text=r["text"] if r["shared"] else "")
                     for r in s["diary"][:16]])
@@ -78,13 +135,22 @@ class Service:
             while len(out["messages"])>2 and len(encode(out))>910000:
                 out["messages"]=out["messages"][2:]
         if admin:
+            try: recent=thoughtlog.recent(self.log_dir,self.clock())
+            except OSError:
+                recent=[]
+                self.log_error="思考日志读取失败，请检查数据目录权限。"
+            out["notice"]=notice or getattr(self,"log_error","")
             out.update({k:s[k] for k in GROUPS})
             out.update(settings=p,drives={k:round(v,1) for k,v in s["drives"].items()},
                        usage={**s["usage"],"model":self.api.model},modelReady=self.api.ready,
                        searchReady=self.api.search_ready,busy=bool(self.busy),effects=EFFECTS,
                        inclination=s.get("inclination",{}),driveLog=s.get("driveLog",[]),
+                       workingThoughts=s["workingThoughts"],thoughtLog=recent,
                        targets=TARGET,half=HALF,eventNames=NAMES)
-        return copy.deepcopy(out)
+        out=copy.deepcopy(out)
+        if out["screen"] and out["screen"]["pendingPrompt"]:
+            out["screen"]["pendingPrompt"].pop("proposal",None)
+        return out
 
     def configure(self,cmd,t):
         p=self.s["settings"].copy()
@@ -113,8 +179,10 @@ class Service:
         if p["web"] and (not self.api.search_ready or not p["interests"]) and not p["paused"] and op!="pause":
             raise Fault("请先在「性格设置」中填写公开兴趣，再开启联网搜索。")
         if not p["remember"]: self.s["pending"]=[]
-        if not p["phone"] or p["paused"] or ("auto" in q and not p["auto"]): revoke(self.s)
         self.s["settings"]=p
+        if not p["phone"] or p["paused"] or ("auto" in q and not p["auto"]):
+            revoke(self.s)
+            if screen.running(self.s): screen.finish(self.s,t,"已停用手机操控，结束看屏。")
         if p["paused"]: self.s["activity"]="暂停中"
         elif "paused" in q: self.s["activity"]="等待交流"
         self.s["errors"]=0;self.version+=1
@@ -125,13 +193,18 @@ class Service:
         if not target: raise Fault("找不到这项申请。",409)
         op=c.get("decision");prev=target["status"]
         if op=="approve" and prev=="pending":
-            minutes=c.get("minutes")
+            minutes=c.get("minutes",8 if target["kind"]=="screen_task" else 5)
             if not self.s["settings"]["phone"] or self.s["settings"]["paused"]: raise Fault("已停用手机操作。",409)
             if type(minutes)!=int or not 1<=minutes<=10: raise Fault("授权时长为 1 到 10 分钟。")
             target.update(status="approved",expires=t+minutes*60000)
         elif op in ("reject","revoke") and prev in ("pending","approved"):
             target["status"]="rejected" if op=="reject" else "revoked"
+            if op=="reject": target["rejectReason"]=clean(c.get("reason"),500)
+            if (screen.running(self.s) or {}).get("requestId")==target["id"]:
+                screen.finish(self.s,t,"用户收回了手机授权。")
         elif op=="done" and prev in ("approved","expired"):
+            if (screen.running(self.s) or {}).get("requestId")==target["id"]:
+                raise Fault("请通过看屏会话结束本次操作。",409)
             target["status"]="done"
             result=clean(c.get("result"),800)
             if result:
@@ -139,18 +212,102 @@ class Service:
                 self.s["activities"].insert(0,row("手机操控结果",result,t,kind="phone"))
                 del self.s["activities"][60:]
         else: raise Fault("申请过期、已撤销或已使用。",409)
+        return target
+
+    def decide(self,c):
+        with self.lock:
+            t=self.touch()
+            request=self.decision(c,t)
+            # The owner's choice must survive model, budget and network failures.
+            self.persist(notify=True)
+            if (request["status"]!="rejected" or not self.api.ready or self.busy or
+                    self.s["settings"]["paused"]):
+                return self.view(False)
+            version=self.version
+            msg=reject_prompt(self.s,request,t)
+            self.busy="正在回应拒绝"
+        try:
+            result=self.charge(version,self.api.quote(msg,900),lambda:self.api.ask(msg,900),False)
+            with self.lock:
+                self.guard(version)
+                finish=self.touch()
+                reject_result(self.s,request,result,finish)
+                self.commit_result("phone_reject",result,finish)
+                notice=""
+        except Exception:
+            notice="已拒绝申请，暂时没有收到回应。"
+        finally:
+            with self.lock: self.busy=None
+        with self.lock: return self.view(False,notice)
+
+    def screen_view(self,step=None):
+        current=self.s["screen"]
+        out=self.view(False)
+        out.update(sessionId=current["sessionId"],activity=self.s["activity"])
+        if step: out.update(step)
+        elif current["status"]=="done":
+            out.update(thought="",decision="done",summary=current["summary"],action=None,caption="",
+                       confirm_kind="",reply="",**reaction_fields({}))
+        return out
+
+    def control(self,c):
+        with self.lock:
+            t=self.touch();s=self.s
+            op=c["op"]
+            if op=="screen_start":
+                if not s["settings"]["phone"] or s["settings"]["paused"]: raise Fault("已停用手机操作。",409)
+                if screen.running(s): raise Fault("已有看屏会话，请先停止。",409)
+                request=None
+                if c.get("requestId") is not None:
+                    request=next((r for r in s["requests"] if r["id"]==c["requestId"]),None)
+                    if not request or request["kind"]!="screen_task": raise Fault("找不到看屏申请。",409)
+                    if request["status"]=="pending" and c.get("approve") is True:
+                        self.decision({"id":request["id"],"decision":"approve"},t)
+                    if request["status"]!="approved": raise Fault("看屏申请尚未批准或已失效。",409)
+                screen.start(s,c,t,request)
+                self.persist(notify=True)
+                return self.screen_view()
+            current=s.get("screen")
+            if not current or current["sessionId"]!=c.get("sessionId"): raise Fault("找不到看屏会话。",409)
+            if current["status"]=="done": return self.screen_view()
+            if op=="screen_stop":
+                screen.finish(s,t,clean(c.get("reason"),500) or "用户结束了看屏。")
+                self.persist(notify=True)
+                return self.screen_view()
+            if not s["settings"]["phone"] or s["settings"]["paused"]: raise Fault("已停用手机操作。",409)
+            if self.busy: raise Fault("伙伴正在处理上一件事，请稍后再试。",409)
+            if not self.api.ready: raise Fault("请先在服务器设置模型、密钥和单价。",503)
+            version=self.version
+            msg=screen.prompt(s,c,t)
+            images=[c["image"]] if c.get("image") is not None else None
+            self.busy="正在看手机"
+        try:
+            cost=self.api.quote(msg,1200,images=images)
+            result=self.charge(version,cost,lambda:self.api.ask(msg,1200,images=images),False,session=current)
+            with self.lock:
+                self.guard(version)
+                finish=self.touch()
+                # Stop, expiry or a newer session wins over a late model response.
+                if s["screen"] is not current: raise Fault("看屏会话已更换。",409)
+                if not screen.running(s): return self.screen_view()
+                step=screen.advance(s,c,result,finish)
+                self.commit_result("screen_step",step,finish)
+                return self.screen_view(step)
+        finally:
+            with self.lock: self.busy=None
 
     def handle(self,c,role):
         if not isinstance(c,dict) or not isinstance(c.get("op"),str): raise Fault("请输入有效命令。")
         op=c["op"];admin=role=="admin"
         if role not in ("admin","device") or op not in (ADMIN if admin else DEVICE): raise Fault("此令牌无权执行该操作。",403)
         if op in ("chat","wake"): return self.run(c,admin)
+        if op=="decision": return self.decide(c)
+        if op in ("screen_start","screen_step","screen_stop"): return self.control(c)
         with self.lock:
             t=self.touch();s=self.s;book=False;notice=""
             if op in ("sync","admin"): return self.view(admin)
             if op in ("settings","pause","drives"):
                 self.configure(c,t);notice="已生效"
-            elif op=="decision": self.decision(c,t)
             elif op=="share":
                 r=next((x for x in s["diary"] if x["id"]==c.get("id")),None)
                 if not r: raise Fault("没有找到这篇日记。",409)
@@ -168,6 +325,8 @@ class Service:
                 rid=c.get("id");targets={x["id"] for x in s[group] if x["id"]==rid}
                 if not targets: raise Fault("记录不存在。",409)
                 s[group]=[x for x in s[group] if x["id"]!=rid]
+                if group=="requests" and (screen.running(s) or {}).get("requestId")==rid:
+                    screen.finish(s,t,"申请已删除，结束看屏。")
                 if group=="messages":
                     s["pending"]=[x for x in s["pending"] if rid not in x["source"]]
                 for group2 in ("memories","traits","thoughts"):
@@ -188,16 +347,23 @@ class Service:
                 notice="已导入，按管理台的阅读开关安排阅读。"
             elif op=="remove_book":
                 s["book"]=None;book=None;self.version+=1;notice="已移除原书，既有笔记保留。"
-            self.persist(book)
+            self.persist(book,notify=True)
+            if op=="reset":
+                try:
+                    thoughtlog.clear(self.log_dir)
+                    self.log_error=""
+                except OSError:
+                    raise Fault("已重置状态，但未能清除全部思考日志，请检查数据目录权限。",503) from None
             return self.view(admin,notice)
 
     def guard(self,version):
         if version!=self.version or self.s["settings"]["paused"]:
             raise Fault("任务已停止或设置已更改。",409)
 
-    def charge(self,version,amount,work,autonomous,search=False):
+    def charge(self,version,amount,work,autonomous,search=False,session=None):
         with self.lock:
             self.guard(version);self.touch()
+            if session is not None and screen.running(self.s) is not session: return None
             p=self.s["settings"];u=self.s["usage"]
             if autonomous and not search and u["todayCalls"]>=p["dailyCalls"]:
                 raise Fault("今天的自主调用次数已用完。",429)
@@ -234,6 +400,7 @@ class Service:
             else:
                 choices=options(s,t,self.rng,self.api.search_ready)
                 if not p["auto"]: choices=[k for k in choices if k not in ("phone","contact")] or ["rest"]
+                if screen.running(s): choices=[k for k in choices if k!="phone"] or ["rest"]
                 schedule(s,t,self.rng)
             self.persist()
             snap=copy.deepcopy(s)
@@ -246,18 +413,13 @@ class Service:
                 result=ask(chat_prompt(snap,text,t),1600)
             else:
                 left=p["dailyCalls"]-snap["usage"]["todayCalls"]
-                if len(choices)>1 and left>=3:
-                    pick=ask("从候选行动中选择一项。优先考虑当前动机和未完成目标，也可以休息。只能输出 JSON {\"choice\":\"候选里的英文代号\"}。"+
-                        dump({"自己":profile(snap,t),"选项":{k:NAMES[k] for k in choices},
-                              "近期":[x["title"] for x in snap["activities"][:3]],
-                              "愿望":[x["text"] for x in snap["thoughts"][:3]]}),360)
-                    if pick.get("choice") in choices: kind=pick["choice"]
                 with self.lock:
                     self.guard(version);self.busy=NAMES[kind]
                 if kind=="rest": result={}
                 elif kind=="web":
-                    if left<2: raise Fault("今日剩余自主额度不足以完成搜索。",429)
-                    q=clean(ask(prompt(snap,"query",t,self.rng),350).get("text"),90)
+                    if left<1: raise Fault("今日剩余自主额度不足以完成搜索。",429)
+                    recent=[x["query"] for x in snap["activities"] if x.get("query")][:6]
+                    q=clean(self.api.public_query(p["interests"],recent),90)
                     if len(q)<2 or not re.fullmatch(r"[\w\s·，。？、()（）+#-]+",q):
                         raise Fault("检索词无效，本轮跳过。")
                     price=self.api.search_cost
@@ -285,7 +447,7 @@ class Service:
                 else: save_result(s,kind,result,finish,detail)
                 if not chat:
                     s["errors"]=0;schedule(s,finish,self.rng)
-                self.persist()
+                self.commit_result(kind,result,finish)
                 response=self.view(admin)
                 response["activity"]=s["activity"]
                 if admin: response["busy"]=False
@@ -301,13 +463,14 @@ class Service:
                         else:
                             p["auto"]=False;s["next"]=0;revoke(s)
                             s["activity"]+=" 自动运行已关闭。"
-                    self.persist()
+                    self.persist(notify=True)
             raise
         finally:
             with self.lock: self.busy=None
 
     def tick(self):
         with self.lock:
+            self.touch()
             if self.busy or not self.s["next"] or self.s["next"]>self.clock() or not self.api.ready:
                 return
         return self.run({"op":"wake"},True,True)

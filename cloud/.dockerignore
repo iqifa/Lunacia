@@ -3,6 +3,8 @@
 !server.py
 !service.py
 !notebook.py
+!screen.py
+!thoughtlog.py
 !mind.py
 !gateway.py
 !static/

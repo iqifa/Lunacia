@@ -2,5 +2,7 @@
     request_body {
         max_size 8MB
     }
-    reverse_proxy companion:8787
+    reverse_proxy companion:8787 {
+        flush_interval -1
+    }
 }

@@ -20,6 +20,8 @@ EFFECTS = {
     "goal":{"achievement":-22,"curiosity":4,"autonomy":-12,"rest":7},
     "contact":{"social":-24,"bond":-14,"rest":3},
     "phone":{"autonomy":-15,"rest":3},
+    "phone_reject":{},
+    "screen_step":{},
     "journal":{"reflection":-28,"rest":5},
     "dream":{"reflection":-6,"rest":-19},
     "compress":{"reflection":-15,"rest":4},
@@ -34,7 +36,8 @@ RANGES = {"quietStart":(0,23),"quietEnd":(0,23),"minGap":(10,240),"maxGap":(10,7
 GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests")
 CATEGORIES = ("user","self","shared","world","episode")
 NAMES = dict(read="继续阅读", web="查阅资料",create="自由创作",goal="推进愿望",associate="随机联想",journal="写日记",
-             dream="梦境",rest="休息",contact="主动问候",phone="申请手机操作",compress="整理记忆",chat="聊天")
+             dream="梦境",rest="休息",contact="主动问候",phone="申请手机操作",compress="整理记忆",chat="聊天",
+             phone_reject="回应拒绝",screen_step="查看屏幕")
 class Fault(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
@@ -57,7 +60,8 @@ def row(title,text,t,**kw):
 def initial(t):
     s={k:[] for k in GROUPS}
     s.update(settings=SETTINGS.copy(),drives=INITIAL.copy(),updated=t,usage={},activity="等待交流",next=0,
-             book=None,last={},pending=[],nonces=[],affect={"joy":0.0,"energy":0.0},errors=0)
+             book=None,last={},pending=[],nonces=[],affect={"joy":0.0,"energy":0.0},errors=0,
+             workingThoughts=[],screen=None)
     rollover(s,t)
     return s
 
@@ -98,27 +102,42 @@ def mood(s):
     if d["reflection"]>69: return "沉思"
     return "平静"
 
+def deltas(values,keys,limit):
+    if not isinstance(values,dict): return {}
+    return {k:max(-limit,min(limit,v)) for k,v in values.items() if k in keys and
+            (type(v)==int or type(v)==float and math.isfinite(v))}
+
+def reaction_fields(r):
+    return dict(drive_delta=deltas(r.get("drive_delta"),LABELS,25),
+                affect_delta=deltas(r.get("affect_delta"),("joy","energy"),.35),
+                drive_reason=clean(r.get("drive_reason"),160))
+
 def apply_event(s,kind,t,reaction=None):
     decay(s,t)
     before=s["drives"].copy()
-    for k,v in EFFECTS[kind].items():
-        s["drives"][k]=bound(s["drives"][k]+v)
-    # A model labels perceived novelty and tone. It cannot set the drive vector or a budget.
     r=reaction if isinstance(reaction,dict) else {}
-    if r.get("novel") is True and kind!="dream":
+    fields=reaction_fields(r)
+    drives,affect=fields["drive_delta"],fields["affect_delta"]
+    for k,v in (drives or EFFECTS[kind]).items():
+        s["drives"][k]=bound(s["drives"][k]+v)
+    novel=r.get("novel") is True and kind!="dream"
+    if not drives and novel:
         s["drives"]["curiosity"]=bound(s["drives"]["curiosity"]+4)
-        s["affect"]["energy"]=min(1,s["affect"]["energy"]+.12)
+    if not affect and kind!="dream":
+        sentiment=r.get("tone")
+        affect={"energy":.12 if novel else 0,
+                "joy":.13 if sentiment=="positive" else -.1 if sentiment=="negative" else 0}
+    for k,v in affect.items():
+        s["affect"][k]=max(-1,min(1,s["affect"][k]+v))
     focus={"read":"knowledge","web":"curiosity","create":"creation","goal":"achievement","associate":"reflection"}.get(kind)
     if focus and r.get("tone") in ("positive","negative") and t-s["last"].get("learn_"+focus,0)>=DAY:
         traits=s.setdefault("inclination",{})
         traits[focus]=max(-6,min(6,traits.get(focus,0)+(.5 if r["tone"]=="positive" else -.5)))
         s["last"]["learn_"+focus]=t
-    sentiment=r.get("tone")
-    s["affect"]["joy"]=max(-1,min(1,s["affect"]["joy"]+(.13 if sentiment=="positive" else -.1 if sentiment=="negative" else 0)))
     s["last"][kind]=t
     log=s.setdefault("driveLog",[])
     changes={k:[round(v,1),round(s["drives"][k],1)] for k,v in before.items() if abs(v-s["drives"][k])>=.05}
-    log.insert(0,dict(at=t,label=NAMES[kind],changes=changes))
+    log.insert(0,dict(at=t,label=NAMES[kind],changes=changes,reason=fields["drive_reason"]))
     del log[20:]
 
 def schedule(s,t,rng):
@@ -134,9 +153,12 @@ def schedule(s,t,rng):
     s["next"]=int(t+gap*60000)
 
 def alive_requests(s,t):
+    expired=[]
     for r in s["requests"]:
         if r["status"] in ("pending","approved") and r["expires"]<=t:
             r["status"]="expired"
+            expired.append(r)
+    return expired
 
 def revoke(s):
     for r in s["requests"]:

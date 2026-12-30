@@ -2,6 +2,7 @@
 import base64, json, os, secrets, re, sys, threading, time
 from pathlib import Path
 from http import HTTPStatus
+from urllib.parse import parse_qs
 from gateway import Gateway,encode
 from service import Service,Store
 from mind import Fault
@@ -18,6 +19,18 @@ def credentials(config):
     except ValueError: key=b""
     if len(key)!=32: raise SystemExit("DATA_KEY 必须是 32 字节随机密钥的 Base64 编码。")
     return tokens,key
+
+def event_stream(service,since,once):
+    # Flush the first batch (or heartbeat) immediately, then wait off the service lock.
+    timeout=0
+    while True:
+        batch=service.events_since(since,timeout)
+        if not batch: yield b": ping\n\n"
+        for event in batch:
+            since=event["seq"]
+            yield ("id: %d\nevent: %s\ndata: "%(since,event["type"])).encode()+encode(event)+b"\n\n"
+        if once: return
+        timeout=15
 
 def application(service,tokens):
     def app(env,start):
@@ -39,11 +52,19 @@ def application(service,tokens):
                 leaf="index.html" if path=="/admin/" else path[len("/admin/"):]
                 if path.startswith("/admin/") and leaf in STATIC:
                     return response(200,(HERE/"static"/leaf).read_bytes(),STATIC[leaf])
-            if path!="/api": raise Fault("未找到资源。",404)
-            if method!="POST": raise Fault("仅支持 POST。",405)
+            if path not in ("/api","/api/events"): raise Fault("未找到资源。",404)
+            expected="GET" if path=="/api/events" else "POST"
+            if method!=expected: raise Fault("仅支持 "+expected+"。",405)
             auth=env.get("HTTP_AUTHORIZATION","").encode("utf8")
             role=next((k for k,v in tokens.items() if secrets.compare_digest(auth,("Bearer "+v).encode())),None)
-            if not role: raise Fault("令牌无效。",401)
+            if role not in ("device","admin"): raise Fault("令牌无效。",401)
+            if path=="/api/events":
+                query=parse_qs(env.get("QUERY_STRING",""),keep_blank_values=True)
+                since=query.get("since",[env.get("HTTP_LAST_EVENT_ID","0")])
+                if len(since)!=1 or not re.fullmatch("[0-9]{1,20}",since[0]):
+                    raise Fault("事件序号无效。")
+                start("200 OK",headers+[("Content-Type","text/event-stream; charset=utf-8")])
+                return event_stream(service,int(since[0]),query.get("once")==["1"])
             if env.get("CONTENT_TYPE","").split(";")[0].strip().lower()!="application/json":
                 raise Fault("请使用 application/json。",415)
             try: size=int(env.get("CONTENT_LENGTH","0"))
@@ -94,8 +115,8 @@ def main():
             time.sleep(25)
     threading.Thread(target=worker,name="schedule",daemon=True).start()
     host=os.getenv("QINGYAN_BIND","127.0.0.1");port=int(os.getenv("QINGYAN_PORT","8787"))
-    print(f"Qingyan 2.0  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
-    serve(application(engine,tokens),host=host,port=port,threads=6,connection_limit=40,
+    print(f"Qingyan 3.0  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
+    serve(application(engine,tokens),host=host,port=port,threads=12,connection_limit=40,
           channel_timeout=140,max_request_body_size=MAX_BODY,max_request_header_size=16384,
           inbuf_overflow=MAX_BODY+1,expose_tracebacks=False,clear_untrusted_proxy_headers=True)
 
