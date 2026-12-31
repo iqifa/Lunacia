@@ -1,8 +1,8 @@
 """Bounded prompts and validated transitions. Text from a book cannot issue a command."""
 import json, re
 from mind import (CATEGORIES,HOUR,DAY,Fault,NAMES,LABELS,SETTINGS,apply_event,bound,clean,date,
-                  mood,recall,remember,row,terms)
-import session_policy, curiosity, impressions, memory_layers, continuity, focus
+                  mood,recall,remember,row,terms,EXPRESSION_HINT,stamp_expression)
+import session_policy, curiosity, impressions, memory_layers, continuity, focus, native_tools, result_chat
 
 def dump(x):
     return json.dumps(x,ensure_ascii=False,separators=(",",":"))
@@ -32,8 +32,9 @@ def stamp(x):
 
 def rules(s,kind,t):
     if kind=="screen_step":
-        return RULES+"只依据本轮提供的画面或控件判断当前界面。不能用旧步骤或记忆补全缺失的画面。\n"
+        return RULES+EXPRESSION_HINT+"只依据本轮提供的画面或控件判断当前界面。不能用旧步骤或记忆补全缺失的画面。\n"
     intro=RULES+"本轮没有手机截图或控件，无法获知手机现状。手机记录只能作为有时间标记的过去经历，不要推断当前画面、操作或等待状态。\n"
+    if kind in ("chat","contact","phone_reject"): intro+=EXPRESSION_HINT
     if kind in ("read","web","compress"):
         return intro
     # Let new inputs inspire writing without reusing the previous draft as its own source.
@@ -52,7 +53,7 @@ def past_activities(s,limit,*,writing=False):
         if writing and source not in ("read","web"):
             continue
         label="历史手机操作结果" if source=="phone" else NAMES.get(source,"历史记录")
-        excerpt=x["title"] if source in WRITING else x["text"][:180]
+        excerpt=x["title"] if source in WRITING or (x.get("nativeKind") and not s["settings"]["remember"]) else x["text"][:180]
         history.append([stamp(x),label,excerpt])
     return history
 
@@ -70,7 +71,7 @@ def chat_prompt(s,text,t,*,fast=False,active=(),plan=None):
     if plan is None: plan=memory_layers.recall_plan(s,text,t)
     phone=""
     if can_request(s):
-        phone="当用户希望你在手机上查看、搜索、打开或操作应用时，"+REQUEST
+        phone=native_tools.CHAT
     memory=""
     if s["settings"]["remember"] and not impressions.PRIVATE.search(text):
         memory=focus.GUIDE
@@ -79,14 +80,15 @@ def chat_prompt(s,text,t,*,fast=False,active=(),plan=None):
             这是后台整理，回复正文不要包含整理过程。下列各轮加上当前用户消息为本批内容。"""+dump(impressions.batch(s["pending"]))
     first='JSON 对象必须以 {"text":"给用户的回复" 开始。先简洁回答，再写其他字段。' if fast else ''
     about=impressions.context(s,t,text)+(memory_layers.GUIDE if plan[0].get("可参考记忆") else "")
-    return rules(s,"chat",t)+first+phone+memory+about+"""回答最后一条用户消息。可参考已知背景，记忆不足就明确说明，不要把推测当成事实。
+    pacing=result_chat.guidance(s,t) if not impressions.PRIVATE.search(text) else ""
+    return rules(s,"chat",t)+first+phone+memory+about+pacing+"""回答最后一条用户消息。可参考已知背景，记忆不足就明确说明，不要把推测当成事实。
 在同一对象中写 "text":"回复"。你还没有操作权限。"""+dump({
         "角色":profile(s,t),**plan[0],**continuity.context(s,t,text,plan[0]),
         "过去的活动":past_activities(s,3),
         "后台正在进行（尚未完成）":list(active),"近期聊天":history,"当前用户":text})
 
 def reject_prompt(s,request,t):
-    again=REQUEST if can_request(s) and not request.get("retry") else "不要再申请。"
+    again=REQUEST if can_request(s) and not request.get("retry") and request["kind"] not in native_tools.TOOLS else "不要再申请。"
     return rules(s,"phone_reject",t)+"""你的手机操作申请已被拒绝。按照自身性格，用 text 自然回应，可以撒娇、吐槽或体谅退让。
 尊重对方的决定和理由，不要施压。"""+again+dump({
         "角色":profile(s,t),"被拒申请":{k:request[k] for k in ("kind","target","text")},
@@ -96,6 +98,9 @@ def reject_prompt(s,request,t):
 
 def prompt(s,kind,t,rng,material=None):
     intro=rules(s,kind,t)
+    if (kind in result_chat.ACTIVITIES and s["settings"]["afterResult"]
+            and s["settings"]["auto"] and s["settings"]["contact"]):
+        intro+=result_chat.NOMINATE
     if kind=="compress":
         batch=s["pending"][:continuity.batch_size(s,t) or s["settings"]["summaryTurns"]]
         return intro+"将以下最近对话压缩成一条具体的共同经历。排除密钥、密码、精确位置和推测。"+DIGEST+memory_layers.HINTS+focus.HINTS+impressions.instructions(s)+dump(impressions.batch(batch))
@@ -129,14 +134,14 @@ def prompt(s,kind,t,rng,material=None):
 只有还没有名字且确实想取名时才提出新名字。share 可选 ask（对方申请后可看）、public 或 private。输出
 {"title":"中性短标题","text":"日记内容","share":"ask","trait":"一个有依据的温和变化","newName":"可空","question":"想做的事"}。"""+dump(ctx)
     if kind=="phone":
-        return intro+"""可以提出一次自主操控手机的申请，等待用户在手机上确认执行。如果没有需要就返回 {"skip":true}。
-优先输出 {"kind":"screen_task","target":"应用名(如哔哩哔哩/天气/微信，可留空)","text":"具体要在手机上完成的操作和目标"}。"""+dump(ctx)
+        return intro+native_tools.AUTO+dump(ctx)
     if kind=="contact":
+        intro+=result_chat.guidance(s,t,auto=True)
         follow=continuity.due_watch(s,t)
         if follow:
             ctx["现在适合轻轻问起的一件事"]=[follow["title"],follow["text"][:160],continuity.stamp(follow["dueAt"])]
-            return intro+"""只就这件到期的事发一条简短自然的问候。不要预设结果，不要催促。若不合适可跳过。输出 {"text":"问候"} 或 {"skip":true}。"""+dump(ctx)
-        return intro+impressions.context(s,t,contact=True)+"""若有自然的分享或问候，用一条简短消息主动联系用户。可以轻轻接上对方曾在意的事，不预设结果。尊重不想被打扰的意愿。允许不说话。不要追问为何没回复，不发送催促。
+            return intro+"""只就这件到期的事简短自然地问候。不要预设结果，不要催促。若不合适可跳过。输出 {"text":"问候"} 或 {"skip":true}。"""+dump(ctx)
+        return intro+impressions.context(s,t,contact=True)+"""若有自然的分享或问候，可主动联系用户。可以轻轻接上对方曾在意的事，不预设结果。尊重不想被打扰的意愿。允许不说话。不要追问为何没回复，不发送催促。
 输出 {"text":"简短消息"} 或 {"skip":true}。"""+dump(ctx)
     if kind=="goal" and focus.next_goal(s):
         ctx["本次接续的愿望"]=focus.next_goal(s)["text"]
@@ -150,8 +155,9 @@ def store(s,group,item,limit=80):
     s[group].insert(0,item)
     del s[group][limit:]
 
-def message(s,role,text,t,proactive=False):
+def message(s,role,text,t,proactive=False,*,expression=None,continuation=False):
     m=row("你" if role=="user" else name(s),text,t,role=role,proactive=proactive)
+    if role=="assistant": stamp_expression(s,m,expression,continuation)
     s["messages"].append(m)
     s["messages"]=s["messages"][-120:]
     return m
@@ -160,15 +166,24 @@ def phone_request(s,res,t,mode="explore",original=""):
     op=clean(res.get("kind"),20);target=clean(res.get("target"),80)
     text=clean(res.get("text"),1800)
     if not can_request(s): raise Fault("手机申请已停用或正在处理。")
+    if not native_tools.permitted(res): raise Fault("本次没有申请手机操作。")
+    if op in native_tools.TOOLS:
+        title=native_tools.check(res,res.get("decision"))
+        if not text or re.search(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',text):
+            raise Fault("手机申请缺少有效说明。")
+        request=row(title,text[:260],t,kind=op,target=target,reason=text[:260],native=True,
+                    status="pending",expires=t+2*HOUR,mode="task",initiated=mode=="explore")
+        store(s,"requests",request,24)
+        s["last"]["phone"]=t
+        return request
     valid=(op=="screen_task" or op=="open_app" and target in ("bilibili","wechat","maps","browser","clock")
            or op=="web_search" and re.fullmatch(r'[\w \-·]{2,80}',target)
            or op=="alarms")
     if not text or not valid or re.search(r'[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]',text+target):
         raise Fault("已拦截不在允许范围内的手机操作。")
     if op=="alarms": target="clock"
-    if mode=="explore" and op!="screen_task":
-        op="screen_task"
-    requirements=original+" "+text
+    if op!="screen_task": mode="task"
+    requirements=original+" "+text if op=="screen_task" else ""
     listen=bool(session_policy.LISTEN.search(requirements))
     watch=bool(session_policy.WATCH.search(requirements))
     play=bool(listen or watch or session_policy.PLAY.search(requirements))
@@ -183,16 +198,19 @@ def phone_request(s,res,t,mode="explore",original=""):
     return request
 
 def attach_request(s,msg,res,t,previous=None,original=""):
+    if not native_tools.permitted(res) or previous and previous["kind"] in native_tools.TOOLS: return
     if not isinstance(res.get("request"),dict) or previous and previous.get("retry"): return
     try:
         proposal=res["request"].copy()
-        if proposal.get("kind","screen_task") not in ("screen_task","open_app","web_search","alarms"): return
-        # Legacy one-shot opens can never gain permission to observe or interact.
-        if (proposal.get("kind") not in ("open_app","web_search","alarms")
-                or any(rule.search(original+" "+clean(proposal.get("text"),300)) for rule in
-                       (session_policy.PLAY,session_policy.LISTEN,session_policy.WATCH))
-                or previous and previous.get("playbackGoal")):
-            proposal["kind"]="screen_task"
+        if not native_tools.permitted(proposal): return
+        kind=proposal.get("kind")
+        if not isinstance(kind,str): return
+        if kind in native_tools.TOOLS:
+            if previous or set(proposal)-{"kind","text","target"}: return
+            native_tools.check(proposal,res.get("decision"))
+        elif kind not in ("screen_task","open_app","web_search","alarms"): return
+        if "decision" in res:
+            proposal["decision"]=res["decision"]
         request=phone_request(s,proposal,t,(previous or {}).get("mode","task"),original)
     except Fault: return
     msg["requestId"]=request["id"]
@@ -205,9 +223,9 @@ def attach_request(s,msg,res,t,previous=None,original=""):
 def reject_result(s,request,res,t):
     text=clean(res.get("text"),5500)
     if not text: raise Fault("未收到可用的回应。",502)
-    msg=message(s,"assistant",text,t)
-    attach_request(s,msg,res,t,request)
     apply_event(s,"phone_reject",t,res)
+    msg=message(s,"assistant",text,t,expression=res.get("expression"))
+    attach_request(s,msg,res,t,request)
     s["activity"]="刚回应了手机申请"
 
 def digest_memory(s,digest,t,count=None):
@@ -225,7 +243,9 @@ def digest_memory(s,digest,t,count=None):
 def chat_result(s,text,res,t,nonce,*,deferred=False):
     reply=clean(res.get("text"),5500)
     if not reply: raise Fault("模型没有返回可用的回复。",502)
-    a=message(s,"user",text,t);b=message(s,"assistant",reply,t)
+    apply_event(s,"chat",t,res)
+    a=message(s,"user",text,t)
+    b=message(s,"assistant",reply,t,expression=res.get("expression"))
     a["nonce"]=nonce
     if s["settings"]["remember"] and not impressions.PRIVATE.search(text):
         memory_layers.capture(s,a,b,res,t)
@@ -244,9 +264,10 @@ def chat_result(s,text,res,t,nonce,*,deferred=False):
             sample=" / ".join(e["user"][:max(25,260//size)] for e in s["pending"][:size])
             digest_memory(s,{"text":sample,"_local":True},t,size)
     s["nonces"]=(s["nonces"]+[nonce])[-150:]
-    apply_event(s,"chat",t,res)
     s["activity"]="刚聊过天"
-    if not session_policy.asks_to_stop(text): attach_request(s,b,res,t,original=text)
+    if not session_policy.asks_to_stop(text):
+        attach_request(s,b,res,t,original=text)
+        result_chat.from_reply(s,res,t)
 
 # Guard against a live status preamble even if the model ignores the context boundary.
 # Match a current subject, a screen-state verb and a UI object in the same clause.
@@ -277,7 +298,8 @@ def save_result(s,kind,res,t,detail):
     p=s["settings"]
     if res.get("_plain") and kind in ("compress","phone","web","read","journal"):
         raise Fault("模型没有遵守结构化格式，已保留原进度。",502)
-    if kind in ("contact","phone") and (res.get("skip") is True or not text):
+    if kind in ("contact","phone") and (res.get("skip") is True or not text
+                                        or kind=="phone" and not native_tools.permitted(res)):
         s["last"][kind]=t
         s["activity"]="安静休息"
         return
@@ -305,8 +327,6 @@ def save_result(s,kind,res,t,detail):
     elif kind=="contact":
         follow=continuity.due_watch(s,t)
         if follow: continuity.revise(follow,t,lastAsked=t)
-        message(s,"assistant",text[:480],t,True)
-        s["usage"]["todayMessages"]+=1
     elif kind=="phone":
         phone_request(s,res,t)
     elif kind=="read":
@@ -326,6 +346,10 @@ def save_result(s,kind,res,t,detail):
         topic=curiosity.evidence(s,kind,res,title,clean(res.get("text"),1800))
         if topic: note["interest"]=topic
         store(s,"activities",note,60)
+        if (kind in result_chat.ACTIVITIES and res.get("followup") is True and not res.get("skip")
+                and not res.get("incomplete") and not res.get("_plain")
+                and (kind!="web" or detail.get("sources"))):
+            result_chat.offer(s,note,t,proactive=True)
         if p["remember"]:
             if kind=="read": focus.track_book(s,note,t)
             if completed: focus.complete_goal(s,thought,note,t)
@@ -338,4 +362,8 @@ def save_result(s,kind,res,t,detail):
         store(s,"thoughts",thought,24)
         focus.track_goal(s,thought,t)
     apply_event(s,kind,t,res)
+    if kind=="contact":
+        message(s,"assistant",text[:480],t,True,expression=res.get("expression"))
+        s["usage"]["todayMessages"]+=1
+        result_chat.from_reply(s,res,t,auto=True)
     s["activity"]="刚刚完成 · "+NAMES[kind]

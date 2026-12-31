@@ -165,7 +165,8 @@ class Parallel(unittest.TestCase):
             emit("半句")
             self.assertTrue(wait.wait(3))
             emit("话")
-            return dict(text="半句话",thought="private"),.01
+            return dict(text="半句话",thought="private",expression="shy",
+                        more=[dict(text="接着说完它",seconds=3,expression="happy")]),.01
         self.fake.streaming=True
         self.assertTrue(self.post_stream('admin')[0][0].startswith("403"))
         with patch.object(self.fake,"ask",side_effect=ask) as upstream:
@@ -180,9 +181,20 @@ class Parallel(unittest.TestCase):
             self.assertEqual(json.loads(next(stream)),{"delta":"话"})
             final=json.loads(next(stream))
             self.assertNotIn("private",str(final))
+            self.assertNotIn("接着说完它",str(final))
+            self.assertEqual(final["data"]["expression"],"shy")
+            self.assertEqual(final["data"]["messages"][1]["expression"],"shy")
+            self.assertNotIn("happy",str(final))
             self.assertEqual(final["data"]["messages"][0]["nonce"],"stream-001")
             self.assertEqual(final["data"]["messages"][1]["text"],"半句话")
             self.assertTrue(json.loads(list(self.post_stream()[1])[-1])["done"])
+            self.assertEqual(upstream.call_count,1)
+            self.clock+=3000
+            self.assertTrue(self.svc.follow_result())
+            self.assertEqual(self.svc.s["messages"][-1]["text"],"接着说完它")
+            self.assertEqual(self.svc.s["messages"][-1]["expression"],"happy")
+            self.assertEqual(len(self.svc.s["pending"]),1)
+            self.assertFalse(self.svc.follow_result())
             self.assertEqual(upstream.call_count,1)
 
     def test_failure_and_pause_during_stream(self):

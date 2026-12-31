@@ -99,7 +99,7 @@ final class StudyRemote {
             HttpsURLConnection c = open(origin,token,"/api");
             String op = command.optString("op");
             if ("screen_lease".equals(op)) { c.setReadTimeout(4000); c.setConnectTimeout(4000); }
-            if ("chat".equals(op) || "decision".equals(op) || "screen_step".equals(op))
+            if ("chat".equals(op) || "decision".equals(op) || "screen_step".equals(op) || "native_result".equals(op))
                 c.setReadTimeout(120000);
             c.setDoOutput(true);
             c.setFixedLengthStreamingMode(body.length);

@@ -522,7 +522,11 @@
     field(fields,'monthly','每月预算（元）','number',1,10000,'总预算包含固定开销。');
     field(fields,'baseCost','固定开销（元）','number',0,10000,'预留服务器等每月固定成本。');
     field(fields,'dailyCalls','每日自主调用上限','number',1,200,'1 至 200 次');
-    field(fields,'dailyMessages','每日主动消息上限','number',0,10,'0 至 10 条，设为 0 即停发。');
+    field(fields,'dailyMessages','每日主动消息上限','number',0,10,'0 至 10 条，设为 0 即停发。她主动联系时逐条计数。回复你的消息和操作请求不占此额度。');
+    if ('messageParts' in state.settings)
+      field(fields,'messageParts','每组消息条数上限','number',1,12,'1 至 12 条，含第一条。她决定分几条发，每条间隔 2 至 20 秒。');
+    if ('laterChecks' in state.settings)
+      field(fields,'laterChecks','稍后再想的次数上限','number',0,5,'每次对话或结果可再想 0 至 5 次，设为 0 即关闭。她可以在 30 分钟内选择隔几分钟再想，每次消耗一次自主调用额度。');
     add(budget,'p','notice','系统按估算费用执行预算限制。服务商实际扣费可能不同，建议同时在服务商处设置消费限额。');
     finish();
   }
@@ -544,7 +548,8 @@
     toggle(auth,'read','阅读书籍','允许阅读已导入云端的书籍，相关片段会发送给模型。');
     toggle(auth,'web','联网搜索',state.searchReady?'根据公开兴趣联网搜索（Gemini 默认走原生 Google 搜索，切换其他模型自动切换免费搜索或 Tavily）。':'尚未配置搜索服务。').disabled=!state.searchReady && !state.settings.web;
     toggle(auth,'contact','主动发消息','允许主动联系手机端，仍受每日条数和免打扰时段限制。');
-    toggle(auth,'phone','申请手机操作','指定任务和自由探索都要在手机上选择应用与时限。识别到发送、付款等敏感操作时会结束操控。识别可能遗漏，请避开敏感页面。');
+    if ('afterResult' in state.settings) toggle(auth,'afterResult','拿到结果后接着聊','拿到操作结果或完成活动后，她可以分几条聊、稍后再想，或保持安静。每次判断都消耗自主调用额度。她自己发起的活动还需开启自动运行和主动发消息。免打扰时不补发。关闭此项不影响普通聊天。');
+    toggle(auth,'phone','申请手机操作','她可自行决定申请、拒绝或推迟。手电筒、相机等原生操作逐次确认。分享照片或语音转写需再次确认，内容会发给模型。屏幕操控单独选择应用和时限，请避开敏感页面。');
     add(auth,'p','muted',state.features?.audio?'已配置 Gemini 视听模型。应用内声音须在手机端单独授权。':'默认使用聊天模型分析画面，需支持图片。尚未配置应用声音。');
     finish();
     const grid=add(page,'div','grid');
@@ -631,6 +636,13 @@
         add(body,'p','muted',[signal||'无播放状态证据',(r.observations||0)+' 次双帧观察',(r.audioClips||0)+' 段有效声音'].join(' · '));
       }
       if (r.kind==='web'&&r.query) add(body,'p','muted','本次搜索词 · '+r.query);
+      if (r.afterState) {
+        const label={pending:'等待处理',thinking:'正在考虑',queued:'还有消息待发',later:'稍后再想',sent:'已发出',silent:'这次没有补充',limited:'已到额度上限',failed:'本次未完成',cancelled:'已跳过'};
+        add(body,'p','muted','拿到结果后接话 · '+(label[r.afterState]||'已结束'));
+        for (const m of state.messages||[]) {
+          if (m.resultOf===r.id || m.id===r.afterMessage) add(body,'p','detail',m.text);
+        }
+      }
     }
     if (type==='memories' && !state.memoryLayers) add(meta,'small','','重要度 '+r.importance);
     if (type==='shortTerm') {
@@ -640,9 +652,9 @@
       if (clip) button($('.modal-actions'),'btn primary','编辑片段',()=>deskEditor('clips',clip));
     }
     if (type==='requests') {
-      if (r.kind) add(body,'p','','类型 · '+({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind));
-      if (r.mode) add(body,'p','','来源 · '+(r.mode==='explore'?'自主申请':'对话任务'));
-      if (r.target) add(body,'p','','目标 · '+r.target);
+      if (r.kind) add(body,'p','','类型 · '+(r.native?'手机原生工具':({screen_task:'屏幕操控',open_app:'打开应用',web_search:'搜索',alarms:'闹钟界面'}[r.kind]||r.kind)));
+      if (r.mode) add(body,'p','','来源 · '+(r.initiated||r.mode==='explore'?'自主申请':'对话任务'));
+      if (r.target) add(body,'p','','目标 · '+(r.native?r.title:r.target));
       if (r.reason && r.text!==r.reason) add(body,'p','','理由 · '+r.reason);
       if (r.rejectReason) add(body,'p','','拒绝理由 · '+r.rejectReason);
       if (r.result) add(body,'p','detail','执行结果：\n'+r.result);

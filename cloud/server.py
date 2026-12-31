@@ -138,7 +138,11 @@ def main():
     store=Store(root/"life.db",key)
     engine=Service(store,Gateway(cfg))
     engine.memory_managed=True
+    if engine.s["settings"]["remember"] and not engine.s["settings"]["paused"]:
+        import semantic
+        semantic.prewarm(engine.s["memories"])
     threading.Thread(target=engine.memory_worker,name="digest",daemon=True).start()
+    threading.Thread(target=engine.result_worker,name="result-chat",daemon=True).start()
     def worker():
         while True:
             try: engine.tick()
@@ -146,7 +150,7 @@ def main():
             time.sleep(25)
     threading.Thread(target=worker,name="schedule",daemon=True).start()
     host=os.getenv("QINGYAN_BIND","127.0.0.1");port=int(os.getenv("QINGYAN_PORT","8787"))
-    print(f"Lunacia 3.1  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
+    print(f"Lunacia 3.2.4  http://{host}:{port}/admin/   model configured = {engine.api.ready}",flush=True)
     serve(application(engine,tokens),host=host,port=port,threads=12,connection_limit=40,
           channel_timeout=140,max_request_body_size=MAX_BODY,max_request_header_size=16384,
           inbuf_overflow=MAX_BODY+1,expose_tracebacks=False,clear_untrusted_proxy_headers=True)

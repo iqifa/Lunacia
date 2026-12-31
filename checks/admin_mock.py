@@ -25,13 +25,19 @@ s['next']=t+110*60000
 s['drives'].update(curiosity=86.2,rest=17,bond=68,beauty=65,creation=73.2)
 s['usage'].update(cost=61.32,todayCalls=11,todayMessages=1)
 s['activities']=[
-    row("雨后的节拍","试着把雨滴落在窗台的声音写成一段节奏。",t-600000,kind='create',interest='节奏'),
-    row("从节奏想到呼吸","断句可以给旋律腾出空间。",t-1600000,kind='associate',interest='呼吸'),
-    row("四小节练习","从空弦开始，先慢后快。",t-2600000,kind='goal'),
-    row("手机操控结果","在视频应用里搜索了贝斯翻弹。",t-4200000,kind='phone'),
+    row("雨后的节拍","试着把雨滴落在窗台的声音写成一段节奏。",t-600000,kind='create',interest='节奏',afterState='sent'),
+    row("从节奏想到呼吸","断句可以给旋律腾出空间。",t-1600000,kind='associate',interest='呼吸',afterState='later'),
+    row("四小节练习","从空弦开始，先慢后快。",t-2600000,kind='goal',afterState='queued'),
+    row("手机操控结果","在视频应用里搜索了贝斯翻弹。",t-4200000,kind='phone',afterState='sent'),
     row("乐器的历史","整理了几条乐器史的线索。",t-6200000,kind='web',query='贝斯的历史'),
     row("旧记录","旧版本未标注来源。",t-7400000)
 ]
+# Legacy links only reference the last reply. Current messages also link back to the activity.
+s['activities'][3]['afterMessage']=message(s,'assistant','要找慢速练习版吗？',t-4190000)['id']
+for i,line in enumerate(['我把雨滴声写成了一段节奏。','想不想一起试试？']):
+    sent=message(s,'assistant',line,t-590000+i*4000)
+    sent['resultOf']=s['activities'][0]['id']
+    s['activities'][0]['afterMessage']=sent['id']
 s['diary']=[row('窗外的风','<img src="missing">私人日记。',t-4100000,shared=False,asked=False)]
 # Use the same memory records and server-side layer index as the admin API.
 memories=[

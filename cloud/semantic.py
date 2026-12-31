@@ -11,6 +11,7 @@ import math
 import os
 import re
 import threading
+import time
 import unicodedata
 from collections import Counter, OrderedDict
 from functools import lru_cache
@@ -409,15 +410,29 @@ class _Dense:
         self.encoder = _Encoder(*config)
         self.cache = OrderedDict()
         self.queue = OrderedDict()
+        self.active = set()
         self.warming = False
 
     def _insert(self, texts, vectors):
         for text, vector in zip(texts, vectors):
+            self.active.discard(text)
             self.cache[text] = vector
             self.cache.move_to_end(text)
             self.queue.pop(text, None)
             if len(self.cache) > _LIMIT:
                 self.cache.popitem(last=False)
+
+    def _enqueue(self, texts):
+        """Caller holds _lock. Return True only to the new worker's owner."""
+        for text in texts:
+            if text not in self.cache and text not in self.active:
+                self.queue[text] = None
+                if len(self.queue) > _LIMIT:
+                    self.queue.popitem(last=False)
+        if self.queue and not self.warming:
+            self.warming = True
+            return True
+        return False
 
     def _warm(self):
         try:
@@ -427,32 +442,36 @@ class _Dense:
                         self.warming = False
                         return
                     texts = [self.queue.popitem(last=False)[0] for _ in range(min(8, len(self.queue)))]
+                    self.active.update(texts)
                 vectors = self.encoder.encode(texts)
                 with _lock:
                     if _engine is self:
                         self._insert(texts, vectors)
+                # Yield the model lock to a waiting foreground query between batches.
+                time.sleep(.001)
         except Exception:
             _disable(self)
 
     def score(self, query, rows):
         texts = list(dict.fromkeys(text for _, text, _ in rows))
         with _lock:
-            missing = [text for text in texts if text not in self.cache]
-        # Keep first-use cost independent of the size of the database. All
-        # records already have their immediate local scores, even on cold start.
-        first = missing[:7]
+            if _engine is not self:
+                return {}
+            missing = [text for text in texts if text not in self.cache and text not in self.active]
+            # Claim new records once, ahead of the background worker. A foreground
+            # request never races the worker to encode the same memory.
+            first = missing[:7]
+            for text in first:
+                self.queue.pop(text, None)
+            self.active.update(first)
+            if not first and not any(text in self.cache for text in texts):
+                return {}  # all candidates are warming, use immediate local evidence
         q, *vectors = self.encoder.encode([query, *first])
         with _lock:
             if _engine is not self:
                 return {}
             self._insert(first, vectors)
-            for text in missing[7:]:
-                if text not in self.cache:
-                    self.queue[text] = None
-                    if len(self.queue) > _LIMIT:
-                        self.queue.popitem(last=False)
-            if self.queue and not self.warming:
-                self.warming = True
+            if self._enqueue(missing[7:]):
                 threading.Thread(target=self._warm, name="semantic-warm", daemon=True).start()
             ready = [(key, self.cache[text]) for key, text, _ in rows if text in self.cache]
         values = {key: float(q.dot(vector)) for key, vector in ready}
@@ -474,6 +493,7 @@ def _disable(engine):
     with _lock:
         engine.cache.clear()
         engine.queue.clear()
+        engine.active.clear()
         if _engine is engine:
             _engine = None
 
@@ -508,6 +528,31 @@ def _backend(features):
         _loading.release()
 
 
+def prewarm(records):
+    """Prime the optional local model at startup without blocking the server.
+
+    Snapshot only eligible record text. Cache invalidation retires this entire
+    generation, including work that is still loading the encoder.
+    """
+    if not _configuration()[0]:
+        return None
+    with _lock:
+        features = _features
+    texts = tuple(dict.fromkeys(text for row in records[:_LIMIT] if isinstance(row, dict)
+                                and (text := _normalize(row.get("text"), 420))))
+
+    def start():
+        engine = _backend(features)
+        with _lock:
+            if engine is None or engine is not _engine or not engine._enqueue(texts):
+                return
+        engine._warm()
+
+    worker = threading.Thread(target=start, name="semantic-startup", daemon=True)
+    worker.start()
+    return worker
+
+
 def clear_cache():
     """Discard cached features, vectors and all queued work; allow model reload."""
     global _config, _features
@@ -522,7 +567,7 @@ def clear_cache():
 
 
 def mode():
-    """Read-only status. Loading starts on the first nonempty scoring request."""
+    """Read-only status. Loading starts at prewarm or the first scoring request."""
     with _lock:
         return "onnx" if _engine is not None and _config == _configuration() else "local"
 

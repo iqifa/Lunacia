@@ -12,6 +12,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.util.Base64;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -38,13 +39,21 @@ public final class MainActivity extends Activity {
     private CloudController cloud;
     private volatile boolean closed;
 
-    private String asset(String name) throws Exception {
-        try (InputStream src = getAssets().open(name); ByteArrayOutputStream data = new ByteArrayOutputStream()) {
+    private static byte[] readBytes(InputStream input) throws java.io.IOException {
+        try (InputStream src = input; ByteArrayOutputStream data = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             int n;
             while ((n = src.read(buffer)) != -1) data.write(buffer,0,n);
-            return data.toString(StandardCharsets.UTF_8.name());
+            return data.toByteArray();
         }
+    }
+
+    private String asset(String name) throws java.io.IOException {
+        return new String(readBytes(getAssets().open(name)),StandardCharsets.UTF_8);
+    }
+
+    private String drawableData(int id) throws java.io.IOException {
+        return Base64.encodeToString(readBytes(getResources().openRawResource(id)),Base64.NO_WRAP);
     }
 
     private boolean dark() {
@@ -129,7 +138,11 @@ public final class MainActivity extends Activity {
             }
         });
         try {
-            String page = asset("index.html").replace("/* APP_CSS */",asset("app.css"))
+            // Share the launcher artwork without enabling network or file access in WebView.
+            String css = asset("app.css")
+                    .replace("/* APP_PORTRAIT */",drawableData(R.drawable.lunacia_portrait))
+                    .replace("/* APP_EXPRESSIONS */",drawableData(R.drawable.lunacia_expressions));
+            String page = asset("index.html").replace("/* APP_CSS */",css)
                     .replace("/* APP_JS */",asset("app.js"));
             web.loadDataWithBaseURL(ORIGIN + "/",page,"text/html","UTF-8",ORIGIN + "/");
         } catch (Exception e) {
@@ -175,6 +188,8 @@ public final class MainActivity extends Activity {
                 case "copy": copy(cmd.getString("text")); break;
                 case "exit": moveTaskToBack(true); break;
                 case "accessibility": openSettings(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); break;
+                case "listener": openSettings(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); break;
+                case "emergencyOff": cloud.emergencyOff(); break;
                 case "notifications":
                     openSettings(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName()));
@@ -233,6 +248,8 @@ public final class MainActivity extends Activity {
             root.post(() -> cloud.picked(uri));
         } else if (requestCode==CloudController.PROJECTION)
             cloud.projectionResult(resultCode==RESULT_OK ? data : null);
+        else if (requestCode>=830 && requestCode<=849)
+            cloud.capture.result(requestCode,resultCode,data);
     }
 
     @Override public void onRequestPermissionsResult(int requestCode,String[] permissions,int[] results) {
@@ -241,6 +258,8 @@ public final class MainActivity extends Activity {
             cloud.notificationResult(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
         else if (requestCode==CloudController.MEDIA_AUDIO)
             cloud.audioResult(results.length>0 && results[0]==PackageManager.PERMISSION_GRANTED);
+        else if (requestCode>=810 && requestCode<=829) cloud.devices.permissions(requestCode);
+        else if (requestCode>=830 && requestCode<=849) cloud.capture.permissions(requestCode);
     }
 
     @Override public void onDestroy() {

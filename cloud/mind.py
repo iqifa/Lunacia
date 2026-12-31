@@ -5,6 +5,13 @@ import hashlib, math, os, re, secrets, time
 ZONE = timezone(timedelta(hours=float(os.getenv("UTC_OFFSET", "8"))))
 HOUR = 3600_000
 DAY = 24 * HOUR
+EXPRESSION_TTL = 15 * 60_000
+EXPRESSIONS = dict(calm="平静",happy="开心",angry="生气",hurt="委屈",curious="好奇",
+                   sleepy="困倦",shy="害羞",thoughtful="沉思",excited="兴奋")
+EXPRESSION_HINT = (
+    '有对话回复时，在正文之后另加 "expression" 字段，按你此刻自己的感受选择一个英文值。'
+    + "、".join(key+"（"+label+"）" for key,label in EXPRESSIONS.items())
+    + '。平常用 calm，别照搬对方情绪，不用表情施压。正文不要写字段名。\n')
 LABELS = dict(curiosity="好奇",knowledge="求知",social="社交",creation="创作",achievement="成就",
               beauty="审美",reflection="自省",bond="关系",autonomy="自主",rest="休息")
 INITIAL = dict(zip(LABELS, (61,55,36,42,46,30,39,37,55,26)))
@@ -29,10 +36,11 @@ EFFECTS = {
 }
 SETTINGS = {**dict.fromkeys(("name","gender","age","personality","style","values","interests","goals","relationship","background"),""),
     "auto":False,"paused":False,"web":False,"read":False,"contact":False,"phone":False,
-    "dream":True,"remember":True,"quietStart":23,"quietEnd":8,"minGap":30,"maxGap":120,
-    "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60,
+    "dream":True,"remember":True,"afterResult":True,"quietStart":23,"quietEnd":8,"minGap":30,"maxGap":120,
+    "dailyCalls":25,"dailyMessages":2,"monthly":400,"baseCost":60,"messageParts":6,"laterChecks":2,
     "summaryTurns":6,"summaryWindow":3,"recentLimit":20,"summaryIdle":6}
 RANGES = {"quietStart":(0,23),"quietEnd":(0,23),"minGap":(10,240),"maxGap":(10,720),
+          "messageParts":(1,12),"laterChecks":(0,5),
           "dailyCalls":(1,200),"dailyMessages":(0,10),"monthly":(1,10000),"baseCost":(0,10000),
           "summaryTurns":(3,10),"summaryWindow":(1,5),"recentLimit":(5,40),"summaryIdle":(1,24)}
 GROUPS = ("messages","memories","activities","dreams","thoughts","diary","traits","requests","impressions","shortTerm")
@@ -86,6 +94,8 @@ def bound(v):
 
 def decay(s,t):
     """Use elapsed wall time, not the number of times the UI happened to poll."""
+    if "recentExpression" in s and t>=s["recentExpression"]["until"]:
+        del s["recentExpression"]
     dt=min(24*90,max(0,(t-s["updated"])/HOUR))
     if not dt: return
     for k,v in s["drives"].items():
@@ -95,15 +105,42 @@ def decay(s,t):
         s["affect"][k]*=2**(-dt/5)
     s["updated"]=t
 
-def mood(s):
+def valid_expression(value):
+    if not isinstance(value,str) or len(value)>20: return None
+    key=value.strip().lower()
+    if key in EXPRESSIONS: return key
+    return next((k for k,v in EXPRESSIONS.items() if v==key),None)
+
+def appearance(s):
+    """Pair the visible mood with a fixed local portrait, including legacy mood labels."""
+    recent=s.get("recentExpression")
+    if recent and s["updated"]<recent["until"]:
+        key=recent["key"]
+        return key,EXPRESSIONS[key]
     d=s["drives"]
-    if d["rest"]>=72: return "有些疲惫"
-    if s["affect"]["joy"]<-0.32: return "若有所思"
-    if s["affect"]["joy"]>0.40: return "愉快"
-    if s["affect"]["energy"]>0.40: return "兴致勃勃"
-    if d["curiosity"]>78: return "好奇"
-    if d["reflection"]>69: return "沉思"
-    return "平静"
+    joy,energy=s["affect"]["joy"],s["affect"]["energy"]
+    if d["rest"]>=72: return "sleepy","有些疲惫"
+    if joy<=-.30 and energy>=.18: return "angry","生气"
+    if joy<=-.30 and energy<=-.18: return "hurt","委屈"
+    if joy<-.32: return "thoughtful","若有所思"
+    if joy>=.28 and energy>=.30: return "excited","兴致勃勃"
+    if joy>=.28: return "happy","愉快"
+    if energy>.40: return "excited","兴致勃勃"
+    if d["curiosity"]>78: return "curious","好奇"
+    if d["reflection"]>69: return "thoughtful","沉思"
+    return "calm","平静"
+
+def mood(s):
+    return appearance(s)[1]
+
+def stamp_expression(s,msg,value,continuation=False):
+    """Only public, delivered replies can set the temporary facial expression."""
+    key=valid_expression(value)
+    if key:
+        s["recentExpression"]=dict(key=key,until=msg["at"]+EXPRESSION_TTL,source=msg["id"])
+    elif not continuation:
+        s.pop("recentExpression",None)
+    msg["expression"]=appearance(s)[0]
 
 def deltas(values,keys,limit):
     if not isinstance(values,dict): return {}
@@ -160,6 +197,7 @@ def alive_requests(s,t):
     for r in s["requests"]:
         if r["status"] in ("pending","approved") and r["expires"]<=t:
             r["status"]="expired"
+            r.pop("grant",None)
             expired.append(r)
     return expired
 
@@ -167,6 +205,7 @@ def revoke(s):
     for r in s["requests"]:
         if r["status"] in ("pending","approved"):
             r["status"]="revoked"
+            r.pop("grant",None)
 
 def options(s,t,rng,can_search,*,memory_managed=False,writing_paused=False):
     """Return ranked permitted choices, or a single mandatory housekeeping action."""

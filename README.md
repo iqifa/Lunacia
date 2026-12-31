@@ -1,4 +1,16 @@
-# Lunacia 3.1
+# Lunacia 3.2.4
+
+聊天头像会随她的心情变化。顶部显示当前表情，每条回复保留当时的表情。点头像可以放大查看。九种表情随应用安装，桌面图标保持不变。完整体验需要同时更新 Android 和云端，详见[表情与升级说明](docs/expressions.md)。
+
+<img src="docs/example-expressions.png" alt="同一次聊天里的生气、委屈和开心表情" width="260"> <img src="docs/example-expression-detail.png" alt="点头像查看发消息时的表情" width="260">
+
+[分条发消息与稍后再想](docs/result-chat.md) · [聊天示例](docs/example-result-chat.png)
+
+普通聊天、主动问候和拿到结果后的接话都支持分条发送。伙伴可以决定每条之间停多久，也可以过几分钟结合当时的对话和记忆重新考虑要不要再聊。3.2 手机端即可接收。管理台「自动调度」里可设置每组条数和稍后再想的次数上限。
+
+[3.2 升级与手机工具](docs/native-3.2.md) · [单张照片分享预览](docs/example-native-camera.png)
+
+手电筒、相机、单句语音、音量、电量、媒体、城市和公开通知摘要都由伙伴决定是否申请。你在手机上按次授权。普通聊天也会复用可用的模型连接，开启向量模型后会在服务启动时异步预热。
 
 [先读使用指南和真机验收清单](docs/guide-3.1.md) · [架构、接口和离线测试](docs/architecture-3.1.md)
 
@@ -31,10 +43,10 @@ Lunacia 是一个单人使用的云端 AI 伙伴。Android 客户端负责对话
 
 | 安装包 | 用途 |
 | --- | --- |
-| `Lunacia-3.1-preview.apk` | 体验版使用 `cn.qingyan.chat.preview`，可以与正式版同时安装，需单独配对。连接同一个云端时共享伙伴和记忆。 |
-| `Lunacia-3.1.apk` | 正式版沿用 `cn.qingyan.chat`，版本号 3.1.0，版本码 5。覆盖安装要求签名一致。 |
+| `Lunacia-3.2.4-preview.apk` | 体验版使用 `cn.qingyan.chat.preview`，可以与正式版同时安装，需单独配对。连接同一个云端时共享伙伴和记忆。 |
+| `Lunacia-3.2.4.apk` | 正式版沿用 `cn.qingyan.chat`，版本号 3.2.4，版本码 8。覆盖安装要求签名一致。 |
 
-工程保留了旧版包名、密钥别名、通信标识和云端环境变量，方便现有安装继续使用。更新 APK 不会更新云端，已有服务器需先备份，再更新配套的 cloud 服务。
+工程保留了旧版包名、密钥别名、通信标识和云端环境变量，方便现有安装继续使用。更新 APK 不会更新云端。请按[云端升级步骤](docs/expressions.md)备份并更新服务。
 
 ## 自主活动与权限
 

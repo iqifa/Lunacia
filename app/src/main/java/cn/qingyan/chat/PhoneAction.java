@@ -6,6 +6,7 @@ import org.json.JSONObject;
 /** Bind each one-tap approval to the request shown in the last device view. */
 final class PhoneAction {
     final String id, kind, target, reason, mode;
+    final boolean nativeTool;
     final long issued, expires;
 
     static PhoneAction read(JSONObject data, String id, String status, long now) throws Exception {
@@ -32,8 +33,13 @@ final class PhoneAction {
         expires = item.getLong("expires");
         target = item.optString("target","");
         reason = item.optString("reason",item.optString("text",""));
+        nativeTool=Boolean.TRUE.equals(item.opt("native"));
         if (issued < 0 || target.length() > 200 || reason.length() > 1000 || unsafe(target) || unsafe(reason))
             throw invalid();
+        if (nativeTool) {
+            if (!"task".equals(mode) || reason.trim().isEmpty() || !allowed(kind,target)) throw invalid();
+            return;
+        }
         switch (kind) {
             case "web_search":
                 if (!target.matches("[\\p{L}\\p{N}_ ·-]{2,80}") || target.trim().isEmpty())
@@ -55,6 +61,20 @@ final class PhoneAction {
         }
     }
 
+    private static boolean allowed(String kind,String target) {
+        switch (kind) {
+            case "flashlight": return "on".equals(target) || "off".equals(target);
+            case "volume": return "up".equals(target) || "down".equals(target);
+            case "battery": return "status".equals(target);
+            case "camera": return "open".equals(target) || "photo".equals(target) || "look".equals(target);
+            case "voice": return "listen".equals(target);
+            case "location": return "approximate".equals(target);
+            case "notifications": return "summary".equals(target);
+            case "media": return target.matches("play|pause|next|previous|status");
+            default: return false;
+        }
+    }
+
     private static boolean unsafe(String s) {
         return s.matches("(?s).*[\\p{Cntrl}\\u202a-\\u202e\\u2066-\\u2069].*");
     }
@@ -70,7 +90,9 @@ final class PhoneAction {
     JSONObject approve() throws Exception {
         if ("screen_task".equals(kind))
             return new JSONObject().put("op","screen_start").put("requestId",id).put("approve",true);
-        return decision(id,"approve");
+        JSONObject cmd=decision(id,"approve");
+        if (nativeTool) cmd.put("kind",kind).put("target",target);
+        return cmd;
     }
 
     JSONObject verifyScreen(JSONObject data, long approvedAt, long now) throws Exception {
@@ -99,7 +121,7 @@ final class PhoneAction {
     }
 
     private void verify(PhoneAction approved, long approvedAt, long duration) throws Exception {
-        if (!id.equals(approved.id) || !kind.equals(approved.kind)
+        if (!id.equals(approved.id) || !kind.equals(approved.kind) || nativeTool!=approved.nativeTool
                 || !mode.equals(approved.mode)
                 || !target.equals(approved.target) || !reason.equals(approved.reason)
                 || issued != approved.issued || approved.expires > approvedAt + duration + 30_000L)

@@ -51,11 +51,12 @@ def audio_wav(pcm,ms=8000):
 def encode(x):
     return json.dumps(x,ensure_ascii=False,separators=(",",":"),allow_nan=False).encode("utf8")
 
-def fetch(url,headers,data,timeout=70):
+def fetch(url,headers,data,timeout=70,*,pool=None):
     loc=urlsplit(url)
     if loc.scheme!="https" or not loc.hostname or loc.username is not None or loc.query or loc.fragment:
         raise Fault("服务端接口需使用完整的 HTTPS 地址。",502)
-    c=http.client.HTTPSConnection(loc.hostname,loc.port,timeout=timeout)
+    c=pool.take(loc,timeout) if pool else http.client.HTTPSConnection(loc.hostname,loc.port,timeout=timeout)
+    retained=False
     try:
         c.request("POST",loc.path or "/",encode(data),dict(headers,**{"Content-Type":"application/json","Accept":"application/json"}))
         response=c.getresponse()
@@ -63,12 +64,14 @@ def fetch(url,headers,data,timeout=70):
             raise Fault("上游请求失败（HTTP %d），请检查模型、密钥、额度或服务地址。"%response.status,502)
         body=response.read(2_000_001)
         if len(body)>2_000_000: raise Fault("上游响应过大。",502)
-        return json.loads(body)
+        result=json.loads(body)
+        if pool: retained=pool.keep(loc,c,response)
+        return result
     except Fault: raise
     except Exception:
         raise Fault("上游连接失败或超时，请稍后再试。",502) from None
     finally:
-        c.close()
+        if not retained: c.close()
 
 def parse_result(txt):
     txt=txt.strip()
@@ -86,6 +89,7 @@ def parse_result(txt):
 class Gateway:
     streaming=True
     def __init__(self,config):
+        self._chat_pool=streaming.KeepAlive()
         self.endpoint=config.get("MODEL_ENDPOINT","")
         self.key=config.get("MODEL_KEY","")
         self.model=config.get("MODEL_ID","")
@@ -164,8 +168,8 @@ class Gateway:
                 body["thinking"]={"type":"disabled"}
             elif host=="api.moonshot.cn" and self.model.startswith("kimi-k3"):
                 body["reasoning_effort"]="low"
-        response=(streaming.request(self.endpoint,hdr,body,claude,emit,encode,fetch)
-                  if emit is not None else fetch(self.endpoint,hdr,body))
+        response=(streaming.request(self.endpoint,hdr,body,claude,emit,encode,fetch,pool=self._chat_pool)
+                  if emit is not None else fetch(self.endpoint,hdr,body,pool=self._chat_pool))
         try:
             if claude:
                 truncated=response.get("stop_reason")=="max_tokens"

@@ -1,4 +1,11 @@
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/brand"/>
-    <foreground android:drawable="@drawable/paper_plane"/>
+    <background android:drawable="@color/portrait_bg"/>
+    <foreground>
+        <!-- Keep the white ear outlines inside the circular mask on a 108 dp layer. -->
+        <inset android:insetLeft="7%" android:insetTop="10%"
+            android:insetRight="7%" android:insetBottom="4%">
+            <bitmap android:src="@drawable/lunacia_portrait"
+                android:gravity="fill" android:filter="true"/>
+        </inset>
+    </foreground>
 </adaptive-icon>

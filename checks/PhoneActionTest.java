@@ -75,6 +75,26 @@ public final class PhoneActionTest {
             check(approval.length()==3 && "decision".equals(approval.getString("op"))
                     && ID.equals(approval.getString("id")) && "approve".equals(approval.getString("decision")));
         }
+        for (String pair:new String[]{"flashlight on","flashlight off","camera look","camera open","camera photo",
+                "volume up","volume down","battery status","media play","media pause","media next","media previous",
+                "media status","voice listen","location approximate","notifications summary"}) {
+            String[] parts=pair.split(" ");
+            JSONObject nativeRow=request(parts[0],parts[1],"pending").put("native",true);
+            PhoneAction pending=PhoneAction.read(view(nativeRow),ID,"pending",NOW);
+            JSONObject grant=pending.approve();
+            check(grant.length()==5 && grant.getString("kind").equals(parts[0]) &&
+                    grant.getString("target").equals(parts[1]) && grant.getString("op").equals("decision"));
+            nativeRow.put("status","approved").put("expires",NOW+300_000L);
+            pending.verify(PhoneAction.read(view(nativeRow),ID,"approved",NOW),NOW);
+            nativeRow.put("target","invalid");
+            try { PhoneAction.read(view(nativeRow),ID,"approved",NOW);throw new AssertionError("Invalid target"); }
+            catch (StudyRemote.Problem expected) { checks++; }
+        }
+        JSONObject camera=request("camera","photo","pending").put("native",true);
+        PhoneAction local=PhoneAction.read(view(camera),ID,"pending",NOW);
+        camera.put("target","look").put("status","approved").put("expires",NOW+300_000);
+        try { local.verify(PhoneAction.read(view(camera),ID,"approved",NOW),NOW);throw new AssertionError("Widened grant"); }
+        catch (StudyRemote.Problem expected) { checks++; }
         System.out.println("PASS: "+checks+" cloud approval and session checks");
     }
 }

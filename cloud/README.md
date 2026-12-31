@@ -1,6 +1,10 @@
-# Lunacia 3.1 个人云端伙伴
+# Lunacia 3.2.4 个人云端伙伴
 
-一个实例对应一位主人和一个伙伴。默认看屏使用支持图片的聊天模型。也可以独立配置 Gemini 视听接口。请使用 3.1 配套手机端。先读[中文使用指南](../docs/guide-3.1.md)和[架构与接口](../docs/architecture-3.1.md)。
+本版支持[随心情变化的聊天头像](../docs/expressions.md)。云端在原有回复里读取表情，手机端从本地图片中选取对应头像。新旧客户端都能聊天，查看表情请更新到 3.2.4。
+
+继续支持[分条发消息与稍后再想](../docs/result-chat.md)。服务在有需要时按发送计划唤醒，分条之间无需额外调用模型。普通聊天与主动问候也可使用这项能力。
+
+一个实例对应一位主人和一个伙伴。默认看屏和单张照片分享使用支持图片的聊天模型。也可以独立配置 Gemini 视听接口。原生工具需配套 3.2 手机端。先读[原生工具和升级步骤](../docs/native-3.2.md)、[基础使用指南](../docs/guide-3.1.md)和[架构与接口](../docs/architecture-3.1.md)。
 
 ## 先在电脑试运行
 
@@ -50,6 +54,10 @@ python -m venv .venv
 6. 联网需填写公开兴趣并打开搜索。云端从公开兴趣中轮换检索词，按配置依次尝试 Gemini 原生搜索、Tavily 和免费检索。不要在公开兴趣中填写个人信息。模型供应商会收到用于回答或完成任务的相关数据，服务商的数据保留规则由各家决定。
 
 ## 手机端协议
+
+3.2 新增按次原生申请。聊天只有模型输出 `decision=execute` 并提供一个有效的 `request` 才能生成原生申请。自主调度在 phone 活动中直接给出相同的 kind、target 和 text。工具名与参数见 `native_tools.TOOLS`。原生、打开应用、操控屏幕分别校验，不能将一个工具扩展为看屏。手机端需同时核对申请编号、目标、理由、时间及前台状态。
+
+原生申请的 `decision` 批准请求带上 id、kind 和 target，直接响应中的 `nativeGrant` 仅由手机原生层持有。应用只发送一次 `native_result`，携带 id、kind、target、grant、success、result。只有 camera/look 且 success 为真时允许附上 `image`，格式为无前缀 JPEG Base64。照片和语音转写会在用户确认后单独调用模型，消耗预算。重试、同步和晚到的模型结果无法再发起下一项工具。
 
 通过 `POST /api` 发送 JSON 命令，设备请求使用 `Authorization: Bearer <DEVICE_TOKEN>`。以下为简表，完整字段见[开发说明](../docs/architecture-3.1.md)。
 

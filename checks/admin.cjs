@@ -44,8 +44,16 @@ async function main(){
     assert.deepEqual(await tags(),[...labels,'查阅资料','未分类']);
     await shot('records-mobile');
     await viewport(1200);await fit();await shot('records');
-    for(const [i,phrase] of [[1,'本轮没有读取手机屏幕'],[3,'当前手机画面可能已经改变'],[4,'贝斯的历史']]){
-      await $('.record').nth(i).click();assert((await $('#modal-body').innerText()).includes(phrase));await click('#close');
+    for(const [i,...phrases] of [[0,'拿到结果后接话 · 已发出'],[1,'本轮没有读取手机屏幕','稍后再想'],[2,'还有消息待发'],
+        [3,'当前手机画面可能已经改变','要找慢速练习版吗？'],[4,'贝斯的历史']]){
+      await $('.record').nth(i).click();
+      const body=await $('#modal-body').innerText();
+      for(const phrase of phrases) assert(body.includes(phrase),body);
+      if(i===0){
+        assert.deepEqual(body.match(/我把雨滴声写成了一段节奏。|想不想一起试试？/g),['我把雨滴声写成了一段节奏。','想不想一起试试？']);
+        assert(!body.includes('要找慢速练习版吗？'));
+      }
+      await click('#close');
     }
     await $('input[type=search]').fill('手机操作结果');assert.deepEqual(await tags(),['手机操作结果']);
     console.log('Verified activity types, details and filters on desktop and mobile.');
@@ -165,7 +173,21 @@ async function main(){
     assert.equal(payloads.at(-1).group,'impressions');assert.equal(await cards.count(),6);
     await viewport(1200);
     await click('[data-view=profile]');await fit();
+    await click('[data-view=schedule]');await fit();
+    const parts=$('[name=messageParts]'),later=$('[name=laterChecks]');
+    assert.equal(await parts.inputValue(),'6');assert.equal(await later.inputValue(),'2');
+    await parts.fill('13');await later.fill('-1');
+    assert(await parts.evaluate(e=>e.validity.rangeOverflow));assert(await later.evaluate(e=>e.validity.rangeUnderflow));
+    await parts.fill('12');await later.fill('0');
+    assert.equal((await post('.actions .primary','settings')).status(),200);
+    assert.deepEqual(payloads.at(-1).patch,{messageParts:12,laterChecks:0});
+    assert.equal(await parts.inputValue(),'12');assert.equal(await later.inputValue(),'0');
+    await viewport(320);await fit();await viewport(1200);
     await click('[data-view=safety]');await fit();await shot('safety');
+    assert.equal(await $('[name=afterResult]').isChecked(),true);
+    await click('[name=afterResult]');assert.equal((await post('.actions .primary','settings')).status(),200);
+    assert.equal(payloads.at(-1).patch.afterResult,false);
+    assert.equal(await $('[name=afterResult]').isChecked(),false);
     await click('[name=remember]');assert.equal((await post('.actions .primary','settings')).status(),200);
     await click('[data-view=records]');
     assert((await $('.impression-head .notice').innerText()).includes('不会使用'));

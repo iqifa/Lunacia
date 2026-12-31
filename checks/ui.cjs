@@ -2,7 +2,10 @@
 const {chromium}=require('playwright-core'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const root=path.resolve(__dirname,'../app/src/main/assets');
 const file=name=>fs.readFileSync(path.join(root,name),'utf-8');
-const html=file('index.html').replace('/* APP_CSS */',()=>file('app.css')).replace('/* APP_JS */',()=>file('app.js'));
+const portrait=fs.readFileSync(path.join(root,'../res/drawable-nodpi/lunacia_portrait.png')).toString('base64');
+const expressions=fs.readFileSync(path.join(root,'../res/drawable-nodpi/lunacia_expressions.jpg')).toString('base64');
+const css=file('app.css').replace('/* APP_PORTRAIT */',portrait).replace('/* APP_EXPRESSIONS */',expressions);
+const html=file('index.html').replace('/* APP_CSS */',()=>css).replace('/* APP_JS */',()=>file('app.js'));
 const origin='https://chat.example.com',token='qa_token_not_a_real_device_secret_13579';
 const at=Date.now(),expires=at+6e5;
 const cloud={
@@ -21,7 +24,7 @@ const cloud={
  requests:[],screen:null,features:{phoneScope:true,audio:false,streamChat:true}
 };
 async function run(browser){
- const page=await browser.newPage({viewport:{width:393,height:825},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+ const page=await browser.newPage({viewport:{width:393,height:825},isMobile:true,hasTouch:true,deviceScaleFactor:process.env.QINGYAN_SHOTS?2:1});
  const errors=[];
  page.setDefaultTimeout(5000);
  page.on('pageerror',e=>{console.error(e);errors.push(e.message)});
@@ -66,6 +69,14 @@ async function run(browser){
  assert(await $('#cloudSetup').isVisible());assert(await $('#cloudTabs').isHidden());
  assert.equal(await page.title(),'Lunacia');
  assert.equal(await $('#cloudSetup h1').innerText(),'连接 Lunacia');
+ const portraitLoaded=(where,atlas=false)=>$(where).evaluate(async (element,atlas)=>{
+  const img=new Image();
+  img.src=getComputedStyle(element).backgroundImage.slice(5,-2);
+  await img.decode();
+  const size=atlas?864:432;
+  return img.src.startsWith(atlas?'data:image/jpeg;base64,':'data:image/png;base64,') && img.naturalWidth===size && img.naturalHeight===size;
+ },atlas);
+ assert(await portraitLoaded('.welcome-art .portrait'));
  await shot('setup');await noOverflow();
  await $('#cloudToken').fill(token);await click('#cloudPeek');assert.equal(await $('#cloudToken').getAttribute('type'),'text');
  for(const address of ['http://insecure.invalid/','https://me@host.invalid','https://host.invalid/api','https://host.invalid?x=1']){
@@ -79,12 +90,94 @@ async function run(browser){
  assert.equal(await $('#cloudToken').inputValue(),'');assert.equal(await $('#cloudName').innerText(),cloud.name);
  assert.equal(await $('#cloudState').innerText(),cloud.activity+' · '+cloud.mood);
  assert(await $('#cloudTalk').isVisible());assert.equal(await $('.cloud-mail').innerText(),'主动来信');
+ assert(await portraitLoaded('header .portrait',true));
+ const face=selector=>$(selector).getAttribute('data-expression');
+ assert.equal(await face('#cloudFace'),'curious');
+ assert.equal(await face('[data-message-id=a] .portrait'),'calm');
+ assert.equal(await $('.cloud-reply .portrait').count(),2);
+ assert.equal(await $('.cloud-own .portrait').count(),0);
  assert.deepEqual(await $('#cloudTabs button').allInnerTexts(),['对话','动态','日记','设置']);
  await response('refresh',{...cloud,name:''});
  assert.equal(await $('#cloudName').innerText(),'Lunacia');
  await response('refresh',cloud);
  assert.equal(await $('#cloudName').innerText(),cloud.name);
  await shot('talk');await noOverflow();
+ const scene={...cloud,activity:'刚聊过天',mood:'开心',expression:'happy',messages:[
+  {id:'cat1',role:'assistant',text:'哼，怎么把头像上的小猫换掉了？',at:at-90000,expression:'angry'},
+  {id:'cat2',role:'assistant',text:'那可是我挑了好久的那只……',at:at-84000,expression:'hurt'},
+  {id:'cat3',role:'user',text:'挪到锁屏啦，一亮屏就能看见。',at:at-34000},
+  {id:'cat4',role:'assistant',text:'那它升职当看门猫啦！',at,expression:'happy'}
+ ]};
+ await response('refresh',scene);
+ const transcript=()=>$('.cloud-reply .portrait').evaluateAll(buttons=>buttons.map(b=>b.dataset.expression));
+ assert.deepEqual(await transcript(),['angry','hurt','happy']);
+ assert.equal(await face('#cloudFace'),'happy');
+ await noOverflow();await shot('expressions');
+ await click('[data-message-id=cat2] .portrait');
+ assert.equal(await face('#faceLarge'),'hurt');assert.equal(await $('#faceLabel').innerText(),'委屈');
+ assert(await $('#facePreview').isVisible());await shot('expression-detail');
+ await response('refresh',{...scene,mood:'害羞',expression:'shy'});
+ assert.equal(await face('#cloudFace'),'shy');assert.equal(await face('#faceLarge'),'hurt');
+ assert.deepEqual(await transcript(),['angry','hurt','happy']);
+ await show({type:'back'});assert(await $('#facePreview').isHidden());
+ await click('#cloudFace');assert.equal(await $('#faceLabel').innerText(),'害羞');
+ await response('refresh',{...scene,mood:'困倦',expression:'sleepy'});
+ assert.equal(await face('#faceLarge'),'sleepy');
+ await page.keyboard.press('Escape');assert(await $('#facePreview').isHidden());
+ await click('#cloudFace');await page.mouse.click(5,5);assert(await $('#facePreview').isHidden());
+ const keys=['calm','happy','angry','hurt','curious','sleepy','shy','thoughtful','excited'];
+ const sample=expression=>({id:'face-'+expression,role:'assistant',text:'表情测试',at,expression});
+ await response('refresh',{...scene,mood:'愉快',expression:'constructor',messages:keys.map(sample)});
+ assert.equal(await face('#cloudFace'),'happy');
+ const coords=await $('.cloud-reply .portrait').evaluateAll(buttons=>buttons.map(b=>getComputedStyle(b).backgroundPosition));
+ assert.deepEqual(coords,keys.map((_,i)=>['1.786%','50%','98.214%'][i%3]+' '+['1.786%','50%','98.214%'][Math.floor(i/3)]));
+ await response('refresh',{...scene,mood:'未知',expression:['angry'],messages:['__proto__','url(https://invalid/)',null,['happy']].map(sample)});
+ assert.equal(await face('#cloudFace'),'calm');
+ assert.deepEqual(await transcript(),['calm','calm','calm','calm']);
+ assert.deepEqual(await page.evaluate(()=>window.log),[]);
+ const nativeView={...cloud,features:{...cloud.features,nativeTools:true,phoneEnabled:true},messages:[
+  {id:'photo-q',role:'user',text:'我种的那盆花今天终于开了。',at:at-10000},
+  {id:'photo-a',role:'assistant',text:'想看看它开成什么样了。拍一张给我看，好吗？',at,requestId:'one-shot'}
+ ],requests:[{id:'one-shot',kind:'camera',target:'look',native:true,mode:'task',
+    messageId:'photo-a',reason:'看看你养的那盆花。',at,expires,status:'pending'}]};
+ await response('refresh',nativeView,{screenConnected:false,screenSupported:false});
+ assert.equal(await $('.cloud-grant').innerText(),'允许一次');
+ assert.equal(await $('.access-link').count(),0);
+ assert.match(await $('.consent').innerText(),/预览后/);
+ await noOverflow();await shot('native-camera');
+ await click('.cloud-grant');
+ assert.deepEqual(await cmd(),{op:'cloud',action:'decision',id:'one-shot',decision:'approve'});
+ nativeView.requests[0].status='approved';
+ await response('decision',nativeView);assert.equal(await $('.cloud-grant').count(),0);
+ await click('.cloud-reject');assert.equal((await check('decision')).decision,'revoke');
+ nativeView.requests[0].status='revoked';
+ await response('decision',nativeView);
+ nativeView.requests[0]={...nativeView.requests[0],kind:'flashlight',target:'on',reason:'开灯照一下脚下。',status:'pending'};
+ await response('refresh',nativeView,{screenConnected:false,screenSupported:false});
+ assert.match(await $('.approval').innerText(),/打开手电筒/);
+ assert.equal(await $('.cloud-grant').isEnabled(),true);
+ await response('refresh',{...nativeView,features:{nativeTools:true,phoneEnabled:false}});
+ assert.equal(await $('.cloud-grant').isDisabled(),true);
+ const afterView={...nativeView,messages:[
+  {id:'ride-q',role:'user',text:'准备骑车回家了，帮我看看手机还剩多少电？',at:at-199500},
+  {id:'ride-a',role:'assistant',text:'给我看一眼电量吧。',at:at-197000,requestId:'battery-check'}],
+  requests:[{id:'battery-check',kind:'battery',target:'status',native:true,mode:'task',at:at-196200,
+    messageId:'ride-a',reason:'查看这一次的电量和充电状态。',result:'手机电量 9%，当前未充电。',status:'done'}]};
+ await response('native_result',afterView);
+ assert.equal(await $('.cloud-reply').count(),1);
+ const parts=[['只剩 9% 了诶。',185000],['回去还要用导航的话，先接上充电宝吧。',180000],
+              ['对了，骑车就别回我啦，到家再聊。',0]];
+ for (const [i,[text,delay]] of parts.entries()){
+  afterView.messages.push({id:'ride-follow-'+i,role:'assistant',text,at:at-delay,resultOf:'ride-result'});
+  afterView.seq++;
+  await response('refresh',afterView);await response('refresh',afterView);
+  assert.equal(await $('.cloud-reply').count(),i+2);
+  assert((await $('.cloud-reply').last().innerText()).includes(text));
+ }
+ assert.equal(await $('.cloud-grant').count(),0);
+ cloud.seq=afterView.seq+1;
+ await noOverflow();await shot('after-result');
+ await response('refresh',cloud);
  await $('.actions button').last().click();assert.deepEqual(await cmd(),{op:'copy',text:cloud.messages[2].text});
  await $('#cloudPrompt').fill('可以详细说说吗？');await click('#cloudSend');const first=await check('chat');
  assert.match(first.nonce,/^[a-z0-9-]{8,64}$/);assert.equal(first.text,'可以详细说说吗？');
@@ -197,6 +290,9 @@ async function run(browser){
  await $('#cloudOrigin').fill('https://other.invalid');await click('#cloudConnect');assert(await $('#cloudSetupError').isVisible());
  await show({type:'cloudOpen'});assert(await $('#cloudTalk').isVisible());await check('sync');await response('sync',cloud);
  await show({type:'theme',value:'dark'});await page.setViewportSize({width:320,height:380});
+ await click('#cloudFace');await noOverflow();
+ assert(await $('html.dark #faceClose').isVisible());await click('#faceClose');
+ assert(await $('#facePreview').isHidden());assert.equal(await $('#cloud').getAttribute('inert'),null);
  cloud.name='云'.repeat(100);cloud.activity='正在阅读'.repeat(50);cloud.messages[4].text='Z'.repeat(280);
  cloud.requests[0].target='t'.repeat(150);cloud.requests[0].status='pending';
  cloud.book={name:'b'.repeat(100),progress:37};

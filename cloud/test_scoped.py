@@ -30,7 +30,7 @@ class ScopedPhone(unittest.TestCase):
 
     def test_grant_rejects_unscoped_or_wider(self):
         self.enable()
-        self.fake.next=dict(text="我可以借用吗",request=dict(kind="open_app",target="bilibili",text="搜索贝斯"))
+        self.fake.next=dict(text="我可以借用吗",request=dict(kind="screen_task",target="bilibili",text="搜索贝斯"))
         self.api("chat",text="帮我播放贝斯视频",nonce="play-scope-1")
         r=self.svc.s["requests"][0]
         self.assertTrue(r["playbackGoal"])
@@ -110,7 +110,7 @@ class ScopedPhone(unittest.TestCase):
 
     def test_free_explore_constrained_then_expired(self):
         self.enable()
-        r=notebook.phone_request(self.svc.s,dict(kind="open_app",target="bilibili",text="想逛逛"),self.clock)
+        r=notebook.phone_request(self.svc.s,dict(kind="screen_task",target="bilibili",text="想逛逛"),self.clock)
         self.assertEqual((r["mode"],r["kind"]),("explore","screen_task"))
         with self.assertRaises(Fault): self.api("screen_start",scope=SCOPE,requestId=r["id"],approve=True)
         out=self.api("screen_start",requestId=r["id"],approve=True,

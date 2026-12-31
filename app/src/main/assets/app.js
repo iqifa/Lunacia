@@ -2,6 +2,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const icons = {
+ camera:'<path d="M3 7h4l2-3h6l2 3h4v13H3z"/><circle cx="12" cy="13" r="4"/>',
+ light:'<path d="M5 3h14v4l-4 5v9H9v-9L5 7zM5 7h14M12 14v2"/>',
+ mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/>',
  screen:'<rect x="4.5" y="2" width="15" height="20" rx="3"/><path d="M10 19h4M12 6l1.4 3.6L17 11l-3.6 1.4L12 16l-1.4-3.6L7 11l3.6-1.4Z"/>',
  cloud:'<path d="M6 19a5 5 0 0 1-.5-10A7 7 0 0 1 19 10a4.6 4.6 0 0 1-1 9zM9 13q3 4 6 0"/>',
  book:'<path d="M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14M6 8.5l3 .5"/>',
@@ -35,9 +38,57 @@ let waiting='',chatPending=false,outbox=null,follow=true,unread=false,replacePro
 let supported=false,accessible=false,running=false,stopping=false;
 const kinds={screen_task:'自主操控手机',web_search:'发起网页搜索',alarms:'打开系统闹钟',open_app:'打开应用'};
 const apps={bilibili:'哔哩哔哩',wechat:'微信',maps:'地图',browser:'浏览器',clock:'时钟'};
-const decisions={pending:'待确认',approved:'已授权',rejected:'已拒绝',revoked:'已撤销',done:'已完成',expired:'已过期'};
+const decisions={pending:'待确认',approved:'已授权',rejected:'已拒绝',revoked:'已撤销',done:'已完成',failed:'未完成',expired:'已过期'};
+const nativeActions={
+ 'flashlight/on':['打开手电筒','使用系统闪光灯。由 Lunacia 打开的灯约两分钟后自动关闭，也可以在设置里紧急关灯。','light'],
+ 'flashlight/off':['关闭手电筒','关闭手机闪光灯，不拍照。','light'],
+ 'camera/open':['打开系统相机','仅打开相机，不会把照片交给她。','camera'],
+ 'camera/photo':['拍照并保存','由你按下快门并选择保存位置。照片不发往云端。','camera'],
+ 'camera/look':['给她看一张照片','你来按快门。预览后点发送，才会将这张照片交给云端视觉模型。','camera'],
+ 'voice/listen':['说一句给她听','系统语音识别可能联网。确认后仅将转写文字发给她。','mic'],
+ 'battery/status':['查看电量','分享一次剩余电量和充电状态。'],
+ 'volume/up':['调高媒体音量','仅提高一格媒体音量。'],
+ 'volume/down':['调低媒体音量','仅降低一格媒体音量。'],
+ 'media/play':['继续播放','向当前媒体应用发送一次播放按键，播放效果由该应用决定。'],
+ 'media/pause':['暂停播放','向当前媒体应用发送一次暂停按键。'],
+ 'media/previous':['上一首','向当前媒体应用发送一次上一首按键。'],
+ 'media/next':['下一首','向当前媒体应用发送一次下一首按键。'],
+ 'media/status':['查看播放状态','分享当前媒体应用、播放状态和可用的标题。需先在设置中允许通知使用权。'],
+ 'location/approximate':['分享所在城市','使用一次大致位置。系统查询地名可能联网，只把城市或地区名发给她。'],
+ 'notifications/summary':['查看通知摘要','仅分享通知栏内最近一天的部分应用名称和数量，不发正文。需先在设置中允许通知使用权。']
+};
 const list=a=>Array.isArray(a)?a:[];
 const lookup=(dict,k)=>Object.prototype.hasOwnProperty.call(dict,k)?dict[k]:'';
+const expressions={calm:'平静',happy:'开心',angry:'生气',hurt:'委屈',curious:'好奇',sleepy:'困倦',shy:'害羞',thoughtful:'沉思',excited:'兴奋'};
+const legacyMoods={有些疲惫:'sleepy',若有所思:'thoughtful',愉快:'happy',兴致勃勃:'excited'};
+for(const key of Object.keys(expressions))legacyMoods[expressions[key]]=key;
+const headerFace=$('cloudFace'),facePreview=$('facePreview');
+let faceSource=null;
+function setFace(button,value){
+ // Only a fixed sprite name may reach the DOM. Never use today's mood for old messages.
+ const current=button===headerFace;
+ const known=typeof value==='string'&&lookup(expressions,value);
+ const mood=current&&snapshot&&snapshot.mood;
+ const key=known?value:typeof mood==='string'&&lookup(legacyMoods,mood)||'calm';
+ button.dataset.expression=key;
+ button.setAttribute('aria-haspopup','dialog');
+ const when=current?'当前表情':'发消息时的表情';
+ const label=known||current?expressions[key]:'未记录';
+ button.setAttribute('aria-label',when+' · '+label+'，点击放大');
+ const paint=()=>{
+  $('faceLarge').dataset.expression=key;
+  $('faceWhen').textContent=when;
+  $('faceLabel').textContent=label;
+ };
+ if(faceSource===button)paint();
+ button.onclick=()=>{
+  if(confirmAction)return;
+  faceSource=button;paint();facePreview.hidden=false;
+  root.setAttribute('inert','');$('faceClose').focus();
+ };
+}
+$('faceClose').onclick=dismiss;
+facePreview.onclick=e=>{if(e.target===facePreview)dismiss()};
 const time=ms=>{
  const d=new Date(Number(ms));
  if(!ms||isNaN(d.getTime()))return '';
@@ -97,6 +148,9 @@ function confirmBox(title,desc,label,action,askReason=false){
 }
 function dismiss(){
  confirmAction=null;reason.value='';$('question').hidden=true;root.removeAttribute('inert');
+ facePreview.hidden=true;
+ if(faceSource&&faceSource.isConnected)faceSource.focus({preventScroll:true});
+ faceSource=null;
 }
 $('no').onclick=dismiss;
 $('yes').onclick=()=>{
@@ -106,7 +160,7 @@ $('yes').onclick=()=>{
 };
 $('question').onclick=e=>{if(e.target===$('question'))dismiss()};
 function back(){
- if(confirmAction)dismiss();
+ if(confirmAction||faceSource)dismiss();
  else if(connected&&page!=='Talk')show('Talk');
  else if(document.activeElement===draft)draft.blur();
  else {peek(false);post({op:'exit'})}
@@ -137,6 +191,7 @@ function update(){
  const busy=!!waiting,syncing=waiting==='sync';
  $('cloudTalkTab').classList.toggle('has-news',unread);
  $('cloudName').textContent=snapshot&&snapshot.name||'Lunacia';
+ setFace(headerFace,snapshot&&snapshot.expression);
  $('cloudState').textContent=syncing?'正在同步…':waiting==='decision'?'正在处理申请…':!online?'尚未同步，点击刷新重试':
   [snapshot.paused?'已暂停':snapshot.activity,snapshot.mood].filter(Boolean).join(' · ')||'已连接';
  $('cloudState').classList.toggle('live',online&&!snapshot.paused);
@@ -156,6 +211,10 @@ function update(){
  $('screenAccess').textContent=!supported?'系统版本不支持':accessible?'已连接':'未连接';
  $('screenAccess').classList.toggle('live',accessible);
  const features=snapshot&&snapshot.features||{};
+ $('nativeState').textContent=!features.nativeTools?'待升级':features.phoneEnabled&&!snapshot.paused?'逐次确认':'已停用';
+ $('nativeHint').textContent=!features.nativeTools?'需要配套的 3.2 云端。':!features.phoneEnabled?'请在管理台的安全控制中开启「申请手机操作」。':
+  snapshot.paused?'云端已暂停。':'她可以选择申请、拒绝、追问或推迟。你同意后，手机只执行申请中的一项，结果会回传云端。';
+ root.querySelectorAll('.cloud-grant[data-native]').forEach(b=>{b.disabled=busy||running||!features.nativeTools||!features.phoneEnabled||snapshot.paused});
  $('mediaState').textContent=!features.phoneScope?'该云端暂不支持选择授权范围，请先升级云端。':
   features.audio?'画面由 Gemini 视听模型处理。只选一个应用时，可以额外允许采样媒体声音。受保护的内容可能无法读取。':
   '当前使用聊天模型分析窗口画面，需支持图片。应用声音未开启，需先配置云端视听模型。';
@@ -200,7 +259,7 @@ function show(tab){
  root.querySelector('header').hidden=$('cloudTabs').hidden=!connected;
  $('cloudWelcome').hidden=connected;
  settings.classList.toggle('welcome',!connected);
- ['cloudConnection','cloudReminders','cloudDisconnect','cloudScreen'].forEach(id=>$(id).hidden=!connected);
+ ['cloudConnection','cloudReminders','cloudDisconnect','cloudScreen','cloudNative'].forEach(id=>$(id).hidden=!connected);
  token.placeholder=connected?'同一地址留空可沿用原令牌':'粘贴设备专用令牌';
  tabs.forEach(b=>{
   const selected=b.dataset.tab===tab;
@@ -223,6 +282,8 @@ $('cloudDisconnect').onclick=()=>confirmBox('断开连接？','移除本机令�
 reminders.onchange=()=>request('notify',{enabled:reminders.checked});
 ['accessibility','notifications','battery'].forEach(op=>$(op).onclick=()=>post({op}));
 $('clearSkills').onclick=()=>confirmBox('清除操作技能？','删除这台手机上学到的搜索和播放控件，云端记忆保留。','清除',()=>request('clear_skills'));
+$('listener').onclick=()=>post({op:'listener'});
+$('emergencyOff').onclick=()=>post({op:'emergencyOff'});
 // Emergency stop must remain available during a chat or a slow cloud decision.
 $('screenStop').onclick=()=>{
  const session=snapshot&&snapshot.screen;
@@ -321,10 +382,11 @@ function stateOf(r){
 function approval(r){
  const row=el('section','cloud-card approval'),info=el('div','cloud-row');
  const scoped=r.kind==='screen_task';
- const label=scoped?(r.mode==='explore'?'自由探索申请':'指定任务申请'):lookup(kinds,r.kind),state=stateOf(r);
- const target=r.kind==='open_app'?lookup(apps,r.target)||r.target:r.target;
+ const native=r.native===true&&lookup(nativeActions,r.kind+'/'+r.target);
+ const label=native?native[0]:scoped?(r.mode==='explore'?'自由探索申请':'指定任务申请'):lookup(kinds,r.kind),state=stateOf(r);
+ const target=native?'':r.kind==='open_app'?lookup(apps,r.target)||r.target:r.target;
  row.dataset.requestId=r.id;row.dataset.state=state;
- info.appendChild(icon('screen'));info.appendChild(el('h4','',label||'手机操控申请'));
+ info.appendChild(icon(native&&native[2]||'screen'));info.appendChild(el('h4','',label||'手机操控申请'));
  info.appendChild(el('span','request-state',lookup(decisions,state)||'状态未知'));row.appendChild(info);
  if(target&&r.kind!=='alarms')row.appendChild(el('div','cloud-target',target));
  row.appendChild(el('p','body',r.reason||r.text));
@@ -338,6 +400,9 @@ function approval(r){
   request('decision',{id:r.id,decision,reason});
  }
  if(state==='pending'){
+  if(native){
+   row.appendChild(el('p','consent native-about',native[1]+' 只授权一次，操作结果会回传云端。'));
+  }
   if(r.kind==='screen_task'){
    const description=r.mode==='explore'?'她可以在你选的应用里自行浏览，可以提前结束。':'她会按这次的目标操作，并检查结果。';
    row.appendChild(el('p','consent',snapshot.features&&snapshot.features.phoneScope?
@@ -348,10 +413,12 @@ function approval(r){
   }
   control(tools,'拒绝','cloud-reject',()=>confirmBox('拒绝这次申请？','可以告诉她原因，也可以直接拒绝。','确认拒绝',note=>choose('reject',note),true));
   if(label){
-   control(tools,scoped?'选择范围':'同意','cloud-grant',()=>choose('approve'));
+   control(tools,native?'允许一次':scoped?'选择范围':'同意','cloud-grant',()=>choose('approve'));
+   if(native)tools.lastElementChild.dataset.native='1';
    if(scoped)tools.lastElementChild.dataset.scoped='1';
   }
  }else if(state==='approved'&&!(snapshot.screen&&snapshot.screen.requestId===r.id&&snapshot.screen.status==='running')){
+  if(native)row.appendChild(el('p','consent','等待本次操作结果。若已离开操作页面，可撤销后重新申请。'));
   control(tools,'撤销授权','cloud-reject',()=>choose('revoke'));
  }
  if(tools.childElementCount)row.appendChild(tools);
@@ -370,7 +437,8 @@ function messages(){
   if(own){
    row.appendChild(el('div','bubble',m.text));row.appendChild(el('small','cloud-time',time(m.at)));
   }else{
-   const by=el('div','by');by.appendChild(icon('cloud'));by.appendChild(el('strong','',snapshot.name||'Lunacia'));
+   const by=el('div','by'),face=el('button','portrait');
+   setFace(face,m.expression);by.appendChild(face);by.appendChild(el('strong','',snapshot.name||'Lunacia'));
    if(m.proactive)by.appendChild(el('span','cloud-mail','主动来信'));
    by.appendChild(el('small','cloud-time',time(m.at)));row.appendChild(by);
    const body=el('div','body');format(body,String(m.text||''));row.appendChild(body);

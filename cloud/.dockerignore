@@ -4,6 +4,8 @@
 !server.py
 !service.py
 !notebook.py
+!native_tools.py
+!result_chat.py
 !screen.py
 !thoughtlog.py
 !mind.py

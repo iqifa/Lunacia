@@ -32,8 +32,13 @@ final class CloudController {
     private final Sink sink;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final ExecutorService chatWorker = Executors.newSingleThreadExecutor();
+    private final ExecutorService nativeWorker = Executors.newSingleThreadExecutor();
+    final NativeDevices devices;
+    final NativeCapture capture;
+    private volatile NativeRun nativeRun;
+    private volatile long nativeGeneration;
     private volatile StudyRemote activeChat;
-    private long latestSeq;
+    private volatile long latestSeq;
     private final AtomicBoolean refreshQueued = new AtomicBoolean();
     private final Runnable refresh = this::refresh;
     private volatile StudyRemote active;
@@ -64,10 +69,13 @@ final class CloudController {
     CloudController(MainActivity activity, Sink sink) {
         this.activity = activity;
         this.sink = sink;
+        devices=new NativeDevices(activity);
+        capture=new NativeCapture(activity);
     }
 
     void resume(boolean visible) {
         resumed = visible;
+        capture.resume(visible);
         if (Build.VERSION.SDK_INT >= 34)
             ScreenTaskService.setListener(visible ? () -> reply("device",null,null,null) : null);
         if (visible) {
@@ -98,6 +106,10 @@ final class CloudController {
     void destroy() {
         closed = true;
         cancelApproval();
+        endNative();
+        devices.destroy();
+        capture.destroy();
+        nativeWorker.shutdownNow();
         CloudStreamService.background(refresh);
         if (dialog != null) dialog.dismiss();
         StudyRemote request = active;
@@ -178,6 +190,24 @@ final class CloudController {
             latestSeq=seq;
             requests = new JSONObject().put("requests",data.optJSONArray("requests"))
                     .put("features",data.optJSONObject("features"));
+            NativeRun current=nativeRun;
+            JSONObject flags=data.optJSONObject("features");
+            boolean disabled=data.optBoolean("paused") || flags==null || !flags.optBoolean("phoneEnabled");
+            boolean finished=false;
+            if (current!=null && current.completed.get()) {
+                // An SSE refresh can arrive before the POST returns. A completed receipt
+                // must not cancel the upload or immediately turn a newly lit lamp off.
+                for (int i=0; i<data.getJSONArray("requests").length(); i++) {
+                    JSONObject r=data.getJSONArray("requests").getJSONObject(i);
+                    if (current.action.id.equals(r.optString("id")) && ("done".equals(r.optString("status"))
+                            || "failed".equals(r.optString("status")))) { finished=true; break; }
+                }
+            }
+            if (disabled || (current!=null && !finished && !current.valid())) {
+                activity.runOnUiThread(()->{
+                    if (nativeRun==current && data.optLong("seq")>=latestSeq) endNative();
+                });
+            }
         }
         if (resumed) {
             try { profile = CloudProfile.markSeen(activity,p,data); }
@@ -196,6 +226,7 @@ final class CloudController {
         }
         if ("disconnect".equals(action)) {
             cancelApproval();
+            endNative();
             disconnecting = true;
             if (Build.VERSION.SDK_INT >= 34) ScreenTaskService.stop("已断开云端连接。");
             StudyRemote request = active;
@@ -203,6 +234,12 @@ final class CloudController {
             request = activeChat;
             if (request != null) request.cancel();
         }
+        if ("decision".equals(action) && "revoke".equals(cmd.optString("decision"))) {
+            nativeGeneration++;
+            NativeRun item=nativeRun;
+            if (item!=null && item.action.id.equals(cmd.optString("id"))) endNative();
+        }
+        final long tapGeneration=nativeGeneration;
         run(action, () -> {
             if ("disconnect".equals(action)) {
                 try {
@@ -266,7 +303,7 @@ final class CloudController {
                 case "share":
                     complete(action,p,call(p,op("share").put("id",identifier(id))),null);
                     break;
-                case "decision": decision(p,identifier(id),cmd.optString("decision"),cmd.optString("reason")); break;
+                case "decision": decision(p,identifier(id),cmd.optString("decision"),cmd.optString("reason"),tapGeneration); break;
                 case "remove_book":
                     complete(action,p,call(p,op("remove_book")),null);
                     break;
@@ -294,6 +331,7 @@ final class CloudController {
         String token = cmd.optString("token").trim();
         if (token.isEmpty() && profile != null && origin.equals(profile.origin)) token = profile.token;
         CloudProfile candidate = new CloudProfile(origin,token,false,0);
+        if (nativeRun!=null) throw error("请先结束本次手机操作再更换连接。");
         if (!candidate.matches(profile) && Build.VERSION.SDK_INT >= 34 && ScreenTaskService.running())
             throw error("请先停止操控，再更换连接。");
         JSONObject response = call(candidate,op("sync"));
@@ -411,7 +449,7 @@ final class CloudController {
         confirm.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
     }
 
-    private void decision(CloudProfile p, String id, String choice, String reason) throws Exception {
+    private void decision(CloudProfile p, String id, String choice, String reason, long tapGeneration) throws Exception {
         if ("reject".equals(choice) || "revoke".equals(choice)) {
             JSONObject cmd = PhoneAction.decision(id,choice);
             if ("reject".equals(choice)) cmd.put("reason",reason.trim());
@@ -421,7 +459,9 @@ final class CloudController {
         if (!"approve".equals(choice) || !visible()) throw PhoneAction.invalid();
         long now = System.currentTimeMillis();
         PhoneAction action = PhoneAction.read(requests,id,"pending",now);
-        if ("screen_task".equals(action.kind)) {
+        if (action.nativeTool) {
+            approveNative(p,action,now,tapGeneration);
+        } else if ("screen_task".equals(action.kind)) {
             if (Build.VERSION.SDK_INT < 34) throw error("屏幕操控需要 Android 14 或更高版本。");
             if (!ScreenTaskService.connected())
                 throw error("请在系统无障碍设置中开启「Lunacia 屏幕操控」，再点同意。");
@@ -571,6 +611,112 @@ final class CloudController {
                 refresh();
             }
         },"cloud-stop").start();
+    }
+
+    // Native grants are transient. A sync, a replayed chat or a process restart never executes one.
+    private final class NativeRun implements NativeDevices.Callback, NativeCapture.Callback {
+        final CloudProfile bound;
+        final PhoneAction action;
+        final String grant;
+        final long deadline;
+        final AtomicBoolean completed=new AtomicBoolean();
+        final StudyRemote upload=new StudyRemote();
+
+        NativeRun(CloudProfile p,PhoneAction action,String grant,long deadline) {
+            this.bound=p;this.action=action;this.grant=grant;this.deadline=deadline;
+        }
+        @Override public boolean valid() {
+            if (closed || disconnecting || nativeRun!=this || !bound.matches(profile)
+                    || SystemClock.elapsedRealtime()>=deadline) return false;
+            try {
+                PhoneAction latest=PhoneAction.read(requests,action.id,"approved",System.currentTimeMillis());
+                action.verify(latest,System.currentTimeMillis());
+                return latest.expires==action.expires;
+            } catch (Exception invalid) { return false; }
+        }
+        @Override public void finish(boolean ok,String result) { finish(ok,result,null); }
+        @Override public void finish(boolean ok,String result,String photo) {
+            if (!completed.compareAndSet(false,true) || closed || nativeRun!=this) return;
+            try {
+                nativeWorker.execute(()-> {
+                    try {
+                        if (!valid()) return;
+                        JSONObject body=op("native_result").put("id",action.id).put("kind",action.kind)
+                                .put("target",action.target).put("success",ok).put("grant",grant).put("result",result);
+                        if (photo!=null) body.put("image",photo);
+                        JSONObject data=upload.request(bound.origin,bound.token,body);
+                        if (nativeRun==this) nativeRun=null;
+                        complete("native_result",bound,data,null);
+                    } catch (Exception failure) {
+                        if (nativeRun==this && bound.matches(profile))
+                            reply("native_result","回执未确认，请刷新查看。不要重复执行。",null,null);
+                    } finally {
+                        if (nativeRun==this) nativeRun=null;
+                        refresh();
+                    }
+                });
+            } catch (RejectedExecutionException ignored) { /* Activity destroyed. */ }
+        }
+    }
+
+    private void endNative() {
+        NativeRun item=nativeRun;
+        nativeRun=null;
+        if (item!=null) item.upload.cancel();
+        devices.stop();
+        capture.stop();
+    }
+
+    void emergencyOff() {
+        nativeGeneration++;
+        NativeRun item=nativeRun;
+        if (item!=null && "flashlight".equals(item.action.kind)) {
+            endNative();
+            run("refresh",()->syncAfterStop(item));
+        }
+        boolean sent=NativeDevices.emergencyOff(activity);
+        reply("emergencyOff",sent?null:"请在系统快捷设置里关闭手电筒。",null,sent?"已请求关闭手电筒。":null);
+    }
+    private void syncAfterStop(NativeRun item) throws Exception {
+        CloudProfile p=require(item.bound);
+        try { call(p,PhoneAction.decision(item.action.id,"revoke")); }
+        finally { refresh(); }
+    }
+
+    private void approveNative(CloudProfile p, PhoneAction action, long now, long tapGeneration) throws Exception {
+        JSONObject features=requests.optJSONObject("features");
+        if (tapGeneration!=nativeGeneration || nativeRun!=null || features==null || !features.optBoolean("nativeTools")
+                || !features.optBoolean("phoneEnabled") || (Build.VERSION.SDK_INT>=34 && ScreenTaskService.running()))
+            throw PhoneAction.invalid();
+        long deadline=SystemClock.elapsedRealtime()+300_000L;
+        long generation=approvalGeneration;
+        JSONObject data=StudyRemote.call(p.origin,p.token,action.approve());
+        String grant=data.optString("nativeGrant");
+        data.remove("nativeGrant");
+        boolean launched=false;
+        try {
+            PhoneAction approved=PhoneAction.read(data,action.id,"approved",System.currentTimeMillis());
+            action.verify(approved,now);
+            if (!grant.matches("[a-f0-9]{32}")) throw PhoneAction.invalid();
+            complete("decision",p,data,null);
+            launched=launchIfVisible(p,approved.expires,()-> {
+                if (tapGeneration!=nativeGeneration || nativeRun!=null || generation!=approvalGeneration) return false;
+                NativeRun item=new NativeRun(p,approved,grant,deadline);
+                nativeRun=item;
+                if (!item.valid()) { nativeRun=null; return false; }
+                try {
+                    if ("camera".equals(action.kind) || "voice".equals(action.kind)) capture.run(approved,item);
+                    else devices.run(approved,item);
+                } catch (RuntimeException failed) { item.finish(false,"该功能在当前设备上不可用。"); }
+                return true;
+            });
+        } finally {
+            if (!launched) {
+                try { StudyRemote.call(p.origin,p.token,PhoneAction.decision(action.id,"revoke")); }
+                finally { refresh(); }
+            }
+        }
+        if (!launched) throw error("本次没有启动，请回到 Lunacia 前台重新申请。");
     }
 
     private void openLegacy(CloudProfile p, PhoneAction action, long now) throws Exception {
